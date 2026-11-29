@@ -1,11 +1,12 @@
 /* Listas, buscador y calendario con el estilo de Decopet.
    Los campos del formulario son los de siempre: se ven igual, se envían igual y el resto del código los usa igual.
    Lo único que cambia es lo que se abre al tocarlos: en vez de la lista o el calendario de Windows, uno del ERP.
-   En el teléfono se dejan los del teléfono: la rueda para elegir es más cómoda con el dedo que cualquier lista.
+   En el teléfono se dejan las listas y el calendario del teléfono (la rueda es más cómoda con el dedo), pero el buscador
+   sí es el del ERP: la lista del teléfono no mostraba los clientes al escribir. Ahí sale debajo del campo, no flotando.
    Dónde se usa: en todo el ERP (ZONA). Las listas de selección múltiple no se tocan: esas se ven abiertas, no se despliegan. */
 (function () {
   const ZONA = 'body';
-  if (!matchMedia('(pointer:fine)').matches) return;
+  const FINO = matchMedia('(pointer:fine)').matches;   // computadora (ratón) o teléfono (dedo)
 
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const DIAS = ['do', 'lu', 'ma', 'mi', 'ju', 'vi', 'sá'];
@@ -18,8 +19,9 @@
   }
   function esDe(dueno) { return abierto && abierto._dueno === dueno; }
   document.addEventListener('mousedown', e => { if (abierto && !abierto.contains(e.target) && e.target !== abierto._dueno) cerrar(); }, true);
-  document.addEventListener('scroll', e => { if (abierto && !abierto.contains(e.target)) cerrar(); }, true);
-  addEventListener('resize', cerrar);
+  // al abrir el teclado el teléfono mueve la página y cambia de tamaño: la lista de debajo del campo no se cierra por eso
+  document.addEventListener('scroll', e => { if (abierto && !abierto._enLinea && !abierto.contains(e.target)) cerrar(); }, true);
+  addEventListener('resize', () => { if (abierto && !abierto._enLinea) cerrar(); });
 
   // la caja flotante, pegada al campo: abajo si cabe, arriba si no
   function caja(dueno, clase) {
@@ -28,10 +30,13 @@
     p.className = 'ctl-pop ' + (clase || '');
     p._dueno = dueno; dueno.setAttribute('aria-expanded', 'true');
     // dentro de una ventana (dialog) va en la misma ventana: si no, queda detrás y no se puede tocar
-    (dueno.closest("dialog[open]") || document.body).appendChild(p); abierto = p;
+    if (!FINO && dueno.dataset.ctl === 'combo') { p.classList.add('ctl-en-linea'); p._enLinea = true; dueno.after(p); }   // teléfono: debajo del campo
+    else (dueno.closest("dialog[open]") || document.body).appendChild(p);
+    abierto = p;
     return p;
   }
   function colocar(p) {
+    if (p._enLinea) return;
     const r = p._dueno.getBoundingClientRect();
     p.style.minWidth = r.width + 'px'; p.style.maxHeight = '';
     const abajo = innerHeight - r.bottom - 12, arriba = r.top - 12, h = p.offsetHeight;
@@ -134,7 +139,7 @@
   function mejorarCombo(inp) {
     const dl = document.getElementById(inp.getAttribute('list'));
     if (!dl) return;
-    inp.dataset.ctl = '1'; inp.dataset.lista = dl.id;
+    inp.dataset.ctl = 'combo'; inp.dataset.lista = dl.id;
     inp.removeAttribute('list');                    // sin esto el navegador abre su propia lista además de la nuestra
     inp.setAttribute('role', 'combobox'); inp.setAttribute('autocomplete', 'off');
     const buscar = () => {
@@ -218,9 +223,9 @@
   let pendiente = false;
   function mejorar() {
     pendiente = false;
-    document.querySelectorAll(`${ZONA} select:not([data-ctl]):not([multiple]):not([size])`).forEach(mejorarSelect);
+    if (FINO) document.querySelectorAll(`${ZONA} select:not([data-ctl]):not([multiple]):not([size])`).forEach(mejorarSelect);
     document.querySelectorAll(`${ZONA} input[list]:not([data-ctl])`).forEach(mejorarCombo);
-    document.querySelectorAll(`${ZONA} input[type=date]:not([data-ctl])`).forEach(mejorarFecha);
+    if (FINO) document.querySelectorAll(`${ZONA} input[type=date]:not([data-ctl])`).forEach(mejorarFecha);
   }
   new MutationObserver(() => { if (!pendiente) { pendiente = true; requestAnimationFrame(mejorar); } })
     .observe(document.documentElement, { childList: true, subtree: true });

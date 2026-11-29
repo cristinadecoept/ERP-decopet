@@ -1073,6 +1073,7 @@ def solo_taller(request):
 def render(request, nombre, **ctx):
     rol = rol_de(request)
     ctx["v_css"] = int((BASE / "static" / "estilo.css").stat().st_mtime)  # evita que el navegador use una copia vieja del estilo
+    ctx["v_js"] = int((BASE / "static" / "controles.js").stat().st_mtime)   # lo mismo para las listas y el buscador
     if "tasa" not in ctx:
         con = sqlite3.connect(DB); con.row_factory = sqlite3.Row; ctx["tasa"] = tasa_hoy(con); con.close()
     ctx.update(request=request, rol=rol, puede=PERMISOS[rol], hoy=datetime.date.today().isoformat(),

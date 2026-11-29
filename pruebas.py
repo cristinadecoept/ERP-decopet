@@ -4099,6 +4099,19 @@ def _():
         assert "Retiro Hoy" in hi and "Prepagado SinDesp" in hi, "Inicio: los retiros de hoy salen en la lista de Entregas de hoy"
 
 
+@prueba("Nueva orden en el teléfono: el buscador de clientes es el del ERP (la lista del teléfono no mostraba los clientes)")
+def _():
+    js = (A.BASE / "static" / "controles.js").read_text(); css = (A.BASE / "static" / "estilo.css").read_text()
+    assert "if (!matchMedia('(pointer:fine)').matches) return;" not in js, "en el teléfono no se apagaba todo: el buscador quedaba con la lista del teléfono"
+    assert "document.querySelectorAll(`${ZONA} input[list]:not([data-ctl])`).forEach(mejorarCombo);" in js, "el buscador se aplica en computadora y en teléfono"
+    assert ".ctl-pop.ctl-en-linea{position:static" in css, "en el teléfono la lista sale debajo del campo"
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin")
+        assert 'src="/static/controles.js?v=' in c.get("/operaciones").text, "el teléfono no se queda con una copia vieja del buscador"
+        h = c.get("/ordenes/nueva/panel").text
+        assert 'list="cl" id="cl-in"' in h and '<datalist id="cl">' in h
+
+
 @prueba("Hoy en el taller: lo de Tealca (Catia) no dice 'embalar', aunque no tenga viaje; otra oficina de Tealca u otra agencia, sí")
 def _():
     assert A.no_se_embala("Tealca", "Catia") and A.no_se_embala("tealca", None) and A.no_se_embala("Tealca", "")
@@ -4397,7 +4410,7 @@ def _():
         o = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,despachador) VALUES ('#PKD',?,'pendiente','pagada',72,'delivery','Desp Pack')", (cid,)).lastrowid
         con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Pack 3',1,72,72)", (o, p))
         con.execute("INSERT INTO packs (cliente_id,orden_id,producto_id,unidades,entregadas_inicio) VALUES (?,?,?,3,0)", (cid, o, p))
-        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,oficina,monto,pedidos) VALUES (date('now'),'Desp Pack','Tealca','Catia',10,1)").lastrowid
+        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,oficina,monto,pedidos) VALUES (?,'Desp Pack','Tealca','Catia',10,1)", (datetime.date.today().isoformat(),)).lastrowid   # el día de aquí: date('now') de SQLite usa la hora universal, que cerca de medianoche es otro día
         e = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,direccion,viaje_id) VALUES ('#ENV',?,'pendiente','pagada',40,'nacional','Oficina Dr. Portillo',?)", (cid, v)).lastrowid
         con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Comedero',1,40,40)", (e, p))
         con.commit(); sesion_de(c, "admin")
