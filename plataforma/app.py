@@ -1799,9 +1799,15 @@ def orden_panel(request: Request, oid: int, con=Depends(db)):
     # las que ya se hicieron después de la 1ª (2ª, 3ª…), cada una con su día y quién la llevó
     o["hechas"] = []
     for k in con.execute("SELECT id, unidades, entregadas_inicio FROM packs WHERE orden_id=? ORDER BY id", (oid,)).fetchall():
-        for i, e in enumerate(con.execute("SELECT fecha, tipo_entrega, despachador FROM entregas_repuesto WHERE pack_id=? ORDER BY fecha, id", (k["id"],)).fetchall()):
+        es = con.execute("SELECT id, fecha, tipo_entrega, despachador FROM entregas_repuesto WHERE pack_id=? ORDER BY fecha, id", (k["id"],)).fetchall()
+        ultima = max((e["id"] for e in es), default=None)
+        for i, e in enumerate(es):
             n = (k["entregadas_inicio"] or 0) + i + 1
-            o["hechas"].append(dict(n=n, de=k["unidades"], fecha=e["fecha"], tipo=e["tipo_entrega"], despachador=e["despachador"]))
+            h = dict(n=n, de=k["unidades"], fecha=e["fecha"], tipo=e["tipo_entrega"], despachador=e["despachador"])
+            if e["id"] == ultima:   # solo la última de cada pack se puede deshacer (si se marcó por error)
+                c_ = cobro_de_entrega(con, oid, e["fecha"])
+                h.update(pack_id=k["id"], cobro=c_["total"] if c_ else 0)
+            o["hechas"].append(h)
     o["hechas"].sort(key=lambda h: (h["fecha"] or "", h["n"]), reverse=True)
     vendibles = con.execute("""SELECT id, nombre, precio, requiere_color FROM productos WHERE activo=1 AND tipo NOT IN ('opcion','insumo') AND COALESCE(sku,'') NOT LIKE 'PACK%'
                                ORDER BY categoria, nombre""").fetchall()
@@ -6371,6 +6377,60 @@ def pack_entregar(request: Request, pid: int, fecha: str = Form(""), cuantos: st
                          pago=None if pendiente else "confirmado"):
         return RedirectResponse("/packs", status_code=303)
     con.commit(); return RedirectResponse(volver or "/prepagados", status_code=303)
+
+
+def cobro_de_entrega(con, oid, fecha):
+    """El delivery que se cobró al marcar entregado un repuesto del pack: entra a la orden ese mismo día."""
+    return con.execute("""SELECT * FROM orden_lineas WHERE orden_id=? AND extra_en=? AND nombre IN ('Delivery entrega de pack', 'Diferencia de delivery · entrega de pack')
+                          ORDER BY id DESC LIMIT 1""", (oid, (fecha or "")[:10])).fetchone()
+
+
+def deshacer_entrega_pack(con, pid, uid, quitar_cobro=True):
+    """Un repuesto del pack se marcó entregado por error (Cristina, 30 nov: el 3º de Iliana Velasquez no lo llevó Ingrid).
+    Se borra la última entrega y vuelve a quedar programada para ese día, con el mismo tipo y despachador. Al despachador se le
+    quita ese viaje si todavía no se le pagó. El delivery que se cobró con la entrega se quita si quitar_cobro; si no, queda
+    como ya pagado para que no se cobre dos veces."""
+    k = con.execute("SELECT * FROM packs WHERE id=?", (pid,)).fetchone()
+    e = con.execute("SELECT * FROM entregas_repuesto WHERE pack_id=? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+    if not k or not e: return False
+    oid = k["orden_id"]; fecha = e["fecha"][:10]
+    n = (k["entregadas_inicio"] or 0) + con.execute("SELECT COUNT(*) FROM entregas_repuesto WHERE pack_id=?", (pid,)).fetchone()[0]
+    con.execute("DELETE FROM entregas_repuesto WHERE id=?", (e["id"],))
+    partes = [f"Se deshizo la entrega del repuesto {n} de {k['unidades']} (se marcó por error)"]
+    v = con.execute("SELECT * FROM viajes_despachador WHERE pack_id=? AND tipo='retiro' AND fecha=? ORDER BY id DESC LIMIT 1", (pid, fecha)).fetchone()
+    monto_viaje = v["monto"] if v else 0
+    if v and not v["pagado"]:
+        con.execute("DELETE FROM viajes_despachador WHERE id=?", (v["id"],)); partes.append(f"a {v['despachador']} ya no se le debe ese viaje ({fmt_usd(v['monto'])})")
+    elif v: partes.append(f"a {v['despachador']} ya se le pagó ese viaje ({fmt_usd(v['monto'])}): descontárselo en el próximo pago")
+    l = cobro_de_entrega(con, oid, fecha) if oid else None
+    if l and quitar_cobro:
+        m = l["total"] or 0
+        con.execute("DELETE FROM orden_lineas WHERE id=?", (l["id"],))
+        con.execute("UPDATE ordenes SET subtotal=MAX(COALESCE(subtotal,0)-?,0), total=MAX(COALESCE(total,0)-?,0) WHERE id=?", (m, m, oid))
+        pg = con.execute("SELECT id FROM pagos WHERE orden_id=? AND ABS(monto_usd-?)<0.01 AND substr(fecha,1,10)=? AND COALESCE(forma,'')=COALESCE(?,'') ORDER BY id DESC LIMIT 1",
+                         (oid, m, fecha, l["forma_pago"])).fetchone()
+        if pg: con.execute("DELETE FROM pagos WHERE id=?", (pg["id"],))
+        pagado = con.execute("SELECT COALESCE(SUM(monto_usd),0) FROM pagos WHERE orden_id=? AND estado='confirmado'", (oid,)).fetchone()[0]
+        t = con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0]
+        con.execute("UPDATE ordenes SET estado_pago=? WHERE id=? AND estado_pago NOT IN ('por_cobrar','reembolsada')", (estado_pago_de(pagado, t), oid))
+        fijar_fecha_pago(con, oid)
+        partes.append(f"se quitó el cobro «{l['nombre']}» de {fmt_usd(m)}" + (f" · {l['forma_pago']}" if l["forma_pago"] else ""))
+    elif l: partes.append(f"el delivery de {fmt_usd(l['total'] or 0)} queda pagado para cuando se lleve")
+    deliv = e["tipo_entrega"] in ("delivery", "delivery_fuera")
+    con.execute("""UPDATE packs SET estado='activo', en_ruta=0, fecha_programada=?, tipo_programado=?, despachador_programado=?,
+                   delivery_programado=?, delivery_pagado=? WHERE id=?""",
+                (fecha, e["tipo_entrega"], e["despachador"], (monto_viaje or (l["total"] if l else 0) or None) if deliv else None,
+                 (1 if l and not quitar_cobro else None) if deliv else None, pid))
+    f = fmt_fecha(fecha); partes.append(f"vuelve a quedar programada para {f if f in ('hoy', 'mañana') else 'el ' + f}")
+    if oid: registrar(con, oid, uid, "estado", " · ".join(partes))
+    return True
+
+
+@app.post("/packs/{pid}/deshacer-entrega")
+def pack_deshacer_entrega(request: Request, pid: int, quitar_cobro: str = Form(""), volver: str = Form(""), con=Depends(db)):
+    if "editar_entrega" not in PERMISOS[rol_de(request)]: return RedirectResponse(volver_seguro(volver) or "/packs", status_code=303)
+    if deshacer_entrega_pack(con, pid, uid_de(request), quitar_cobro=quitar_cobro == "1"): con.commit()
+    return RedirectResponse(volver_seguro(volver) or "/packs", status_code=303)
 
 
 def reprogramar_retiro(con, tipo, rid, fecha, uid):

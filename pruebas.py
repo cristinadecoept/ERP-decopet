@@ -4112,6 +4112,50 @@ def _():
         assert 'list="cl" id="cl-in"' in h and '<datalist id="cl">' in h
 
 
+@prueba("Deshacer entrega de pack: el 3º de 3 marcado por error vuelve a por entregar, se le quita el viaje al despachador y el cobro del delivery (o queda pagado si se deja)")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today().isoformat()
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono) VALUES (58,'Iliana Prueba','Iliana','04141112288')")
+        oid = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,total,tipo_entrega) VALUES ('#88',58,'entregada','pagada',64,64,'delivery')").lastrowid
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,fecha,estado) VALUES (?,'Pago Móvil',64,'2026-05-06','confirmado')", (oid,))
+        pid = con.execute("INSERT INTO packs (cliente_id,orden_id,unidades,entregadas_inicio,estado) VALUES (58,?,3,1,'activo')", (oid,)).lastrowid
+        con.execute("INSERT INTO entregas_repuesto (pack_id,fecha,tipo_entrega) VALUES (?,'2026-05-07','delivery')", (pid,))
+        con.commit()
+        sesion_de(c, "logistica")
+        def entregar():
+            c.post(f"/packs/{pid}/programar", data={"fecha": hoy, "tipo_entrega": "delivery", "delivery": "5", "delivery_pagado": "0", "despachador": "Ingrid"})
+            c.post(f"/packs/{pid}/entregar", data={"fecha": hoy, "tipo_entrega": "delivery", "despachador": "Ingrid", "delivery_cobrado": "5", "pago_forma": "Efectivo USD"})
+        entregar()
+        assert con.execute("SELECT estado FROM packs WHERE id=?", (pid,)).fetchone()[0] == "completo"
+        assert con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == 69
+        h = c.get(f"/ordenes/{oid}/panel").text
+        assert f"/packs/{pid}/deshacer-entrega" in h and "Quitar el cobro de" in h
+        assert h.count("Deshacer entrega") == 1, "solo la última entrega del pack se deshace"
+        c.post(f"/packs/{pid}/deshacer-entrega", data={"quitar_cobro": "1"})
+        k = con.execute("SELECT * FROM packs WHERE id=?", (pid,)).fetchone()
+        assert con.execute("SELECT COUNT(*) FROM entregas_repuesto WHERE pack_id=?", (pid,)).fetchone()[0] == 1
+        assert (k["estado"], k["fecha_programada"], k["tipo_programado"], k["despachador_programado"]) == ("activo", hoy, "delivery", "Ingrid"), dict(k)
+        assert con.execute("SELECT COUNT(*) FROM viajes_despachador WHERE pack_id=?", (pid,)).fetchone()[0] == 0, "a Ingrid no se le paga un viaje que no hizo"
+        o = con.execute("SELECT total, estado_pago FROM ordenes WHERE id=?", (oid,)).fetchone()
+        assert (o["total"], o["estado_pago"]) == (64, "pagada"), dict(o)
+        assert con.execute("SELECT SUM(monto_usd) FROM pagos WHERE orden_id=?", (oid,)).fetchone()[0] == 64
+        d = con.execute("SELECT detalle FROM historial WHERE orden_id=? ORDER BY id DESC LIMIT 1", (oid,)).fetchone()[0]
+        assert d.startswith("Se deshizo la entrega del repuesto 3 de 3") and "Ingrid ya no se le debe" in d and "se quitó el cobro" in d, d
+        # sin quitar el cobro: el delivery queda pagado y al entregar de verdad no se cobra otra vez
+        entregar(); c.post(f"/packs/{pid}/deshacer-entrega", data={})
+        assert con.execute("SELECT delivery_pagado FROM packs WHERE id=?", (pid,)).fetchone()[0] == 1
+        assert con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == 69
+        c.post(f"/packs/{pid}/entregar", data={"fecha": hoy, "tipo_entrega": "delivery", "despachador": "Ingrid", "delivery_cobrado": "5", "pago_forma": "Efectivo USD"})
+        assert con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == 69, "no se cobra dos veces"
+        assert con.execute("SELECT COUNT(*) FROM viajes_despachador WHERE pack_id=?", (pid,)).fetchone()[0] == 1
+        # un despachador no puede deshacer
+        sesion_de(c, "despachador"); c.post(f"/packs/{pid}/deshacer-entrega", data={"quitar_cobro": "1"})
+        assert con.execute("SELECT estado FROM packs WHERE id=?", (pid,)).fetchone()[0] == "completo"
+        con.close()
+
+
 @prueba("Hoy en el taller: lo de Tealca (Catia) no dice 'embalar', aunque no tenga viaje; otra oficina de Tealca u otra agencia, sí")
 def _():
     assert A.no_se_embala("Tealca", "Catia") and A.no_se_embala("tealca", None) and A.no_se_embala("Tealca", "")
