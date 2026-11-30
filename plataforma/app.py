@@ -1908,6 +1908,8 @@ def cambiar_estado(request: Request, oid: int, estado: str = Form(...), motivo: 
         if o["pagado"] > 0: sets.append("estado_pago='reembolsada'")
     args.append(oid)
     con.execute(f"UPDATE ordenes SET {', '.join(sets)} WHERE id=?", args)
+    if estado == "entregada": cerrar_viaje_si_ya_se_entrego(con, oid)   # era lo último del viaje a la agencia: el viaje se hizo
+    elif estado == "cancelada": soltar_de_viaje(con, oid)
     registrar(con, oid, uid, "estado", f"{E_LABEL[o['estado']]} → {E_LABEL[estado]}", motivo or None)
     con.commit(); return volver(oid, request)
 
@@ -2303,13 +2305,9 @@ async def editar_entrega(request: Request, oid: int, con=Depends(db)):
     con.execute(f"UPDATE ordenes SET {', '.join(c + '=?' for c in campos)} WHERE id=?", [f.get(c) or None for c in campos] + [oid])
     if (o["fecha_prometida"] or "") != (f.get("fecha_prometida") or ""): con.execute("UPDATE ordenes SET espera_aviso=0 WHERE id=?", (oid,))   # ya tiene fecha
     # ya no va por agencia (pasó a delivery o pick-up): sale del viaje que tenía asignado, si todavía no se llevó (Cristina, 27 nov)
-    if f.get("tipo_entrega") != "nacional" and o["viaje_id"]:
-        v = con.execute("SELECT id FROM viajes_agencia WHERE id=? AND llevado_en IS NULL", (o["viaje_id"],)).fetchone()
-        if v:
-            con.execute("UPDATE ordenes SET viaje_id=NULL WHERE id=?", (oid,))
-            con.execute("UPDATE viajes_agencia SET pedidos=MAX(0, pedidos-1) WHERE id=?", (v["id"],))
-            if not con.execute("SELECT 1 FROM ordenes WHERE viaje_id=? UNION ALL SELECT 1 FROM packs WHERE viaje_id=?", (v["id"], v["id"])).fetchone():
-                con.execute("DELETE FROM viajes_agencia WHERE id=? AND pagado=0", (v["id"],))   # quedó vacío: no hay viaje
+    if f.get("tipo_entrega") != "nacional" and o["viaje_id"]: soltar_de_viaje(con, oid)
+    elif o["viaje_id"] and (o["fecha_prometida"] or "") != (f.get("fecha_prometida") or ""):   # otro día: va al viaje de ese día
+        viaje_a_su_dia(con, oid, f.get("fecha_prometida"), uid_de(request))
     if dom != (o["a_domicilio"] or 0):
         con.execute("UPDATE ordenes SET a_domicilio=? WHERE id=?", (dom, oid)); cambios.append("a domicilio" if dom else "en la oficina de la agencia")
     # pasó a pick-up: el delivery se quita solo si Cristina lo pidió (si no, queda como estaba)
@@ -2346,6 +2344,47 @@ def paga_otro_dia(request: Request, oid: int, fecha: str = Form(""), con=Depends
     con.commit(); return volver(oid, request)
 
 
+def soltar_de_viaje(con, oid):
+    """La orden sale del viaje a la agencia que todavía no se llevó; si el viaje queda vacío, se quita. Devuelve el viaje del que salió."""
+    v = con.execute("""SELECT v.* FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.id=? AND v.llevado_en IS NULL""", (oid,)).fetchone()
+    if not v: return None
+    con.execute("UPDATE ordenes SET viaje_id=NULL WHERE id=?", (oid,))
+    con.execute("UPDATE viajes_agencia SET pedidos=MAX(0, pedidos-1) WHERE id=?", (v["id"],))
+    if not con.execute("SELECT 1 FROM ordenes WHERE viaje_id=? UNION ALL SELECT 1 FROM packs WHERE viaje_id=?", (v["id"], v["id"])).fetchone():
+        con.execute("DELETE FROM viajes_agencia WHERE id=? AND pagado=0", (v["id"],))   # quedó vacío: no hay viaje
+    return v
+
+
+def viaje_a_su_dia(con, oid, fecha, uid=None):
+    """Se cambió el día de un pedido que ya estaba en un viaje a la agencia (Cristina, 30 nov: Rosana y Jade pasaron a mañana
+    y le seguían saliendo a Ingrid para hoy). Sale de ese viaje y va al del día nuevo, con el mismo despachador y la misma
+    oficina; si ese día no hay viaje, se abre uno. Sin fecha (espera que el cliente avise) solo sale del viaje."""
+    v = con.execute("""SELECT v.* FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.id=? AND v.llevado_en IS NULL""", (oid,)).fetchone()
+    fecha = (fecha or "")[:10]
+    if not v or (fecha and fecha == (v["fecha"] or "")[:10]): return
+    soltar_de_viaje(con, oid)
+    if not fecha:
+        registrar(con, oid, uid, "despachador", f"Sale del viaje de {v['despachador']} a {v['agencia'] or 'la agencia'}"); return
+    w = con.execute("""SELECT id FROM viajes_agencia WHERE despachador=? AND COALESCE(agencia,'')=COALESCE(?,'') AND COALESCE(oficina,'')=COALESCE(?,'')
+                       AND llevado_en IS NULL AND pagado=0 AND substr(fecha,1,10)=? ORDER BY id LIMIT 1""", (v["despachador"], v["agencia"], v["oficina"], fecha)).fetchone()
+    if w: vid = w["id"]; con.execute("UPDATE viajes_agencia SET pedidos=pedidos+1 WHERE id=?", (vid,))
+    else:
+        vid = con.execute("""INSERT INTO viajes_agencia (fecha, despachador, agencia, oficina, monto, pedidos, usuario_id) VALUES (?,?,?,?,?,1,?)""",
+                          (fecha, v["despachador"], v["agencia"], v["oficina"], v["monto"], uid)).lastrowid
+    con.execute("UPDATE ordenes SET viaje_id=? WHERE id=?", (vid, oid))
+    f = fmt_fecha(fecha)
+    registrar(con, oid, uid, "despachador", f"{v['despachador']} lo lleva a {v['agencia'] or 'la agencia'} {f if f in ('hoy', 'mañana') else 'el ' + f}")
+
+
+def cerrar_viaje_si_ya_se_entrego(con, oid):
+    """Si todo lo de un viaje a la agencia ya está entregado (se marcó uno por uno), el viaje se hizo: cuenta como llevado."""
+    v = con.execute("""SELECT v.id FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.id=? AND v.llevado_en IS NULL""", (oid,)).fetchone()
+    if not v: return
+    falta = con.execute("""SELECT 1 FROM ordenes WHERE viaje_id=? AND estado IN ('pendiente','en_ruta')
+                           UNION ALL SELECT 1 FROM packs WHERE viaje_id=?""", (v["id"], v["id"])).fetchone()
+    if not falta: con.execute("UPDATE viajes_agencia SET llevado_en=datetime('now','localtime') WHERE id=?", (v["id"],))
+
+
 @app.post("/ordenes/{oid}/fecha")
 def reprogramar_orden(request: Request, oid: int, fecha: str = Form(""), espera: str = Form(""), con=Depends(db)):
     """'Otro día' desde Operaciones: una orden que todavía no salió pasa a otra fecha. Lo demás de la entrega queda igual.
@@ -2357,11 +2396,13 @@ def reprogramar_orden(request: Request, oid: int, fecha: str = Form(""), espera:
         if not o["espera_aviso"]:
             con.execute("UPDATE ordenes SET espera_aviso=1 WHERE id=?", (oid,))
             registrar(con, oid, uid_de(request), "entrega", "Espera que el cliente avise cuándo")
+            viaje_a_su_dia(con, oid, "", uid_de(request))
             con.commit()
     elif o and o["estado"] == "pendiente" and fecha and (fecha != o["fecha_prometida"] or o["espera_aviso"]):
         con.execute("UPDATE ordenes SET fecha_prometida=?, espera_aviso=0 WHERE id=?", (fecha, oid))
         f = fmt_fecha(fecha)
         registrar(con, oid, uid_de(request), "entrega", f"Reprogramada para {f if f in ('hoy', 'mañana') else 'el ' + f}")
+        viaje_a_su_dia(con, oid, fecha, uid_de(request))
         con.commit()
     return volver(oid, request)
 
@@ -7590,7 +7631,7 @@ def viajes_por_llevar(con, nombre):
         v["paquetes"] = []
         for o in con.execute("""SELECT o.id, o.numero, o.ciudad, o.direccion, o.modalidad_envio, NULLIF(TRIM(o.guia),'') guia, o.a_domicilio, o.canal, COALESCE(o.requiere_factura,0) requiere_factura, NULLIF(TRIM(o.receptor_nombre),'') recibe, NULLIF(TRIM(o.receptor_telefono),'') recibe_tel,
                                 o.receptor_cedula, NULLIF(TRIM(o.receptor_correo),'') receptor_correo,
-                                c.nombre, c.cedula, c.telefono, NULLIF(TRIM(c.correo),'') correo, NULLIF(TRIM(c.ciudad),'') cliente_ciudad FROM ordenes o JOIN clientes c ON c.id=o.cliente_id WHERE o.viaje_id=? ORDER BY o.id""", (v["id"],)):
+                                c.nombre, c.cedula, c.telefono, NULLIF(TRIM(c.correo),'') correo, NULLIF(TRIM(c.ciudad),'') cliente_ciudad FROM ordenes o JOIN clientes c ON c.id=o.cliente_id WHERE o.viaje_id=? AND o.estado IN ('pendiente','en_ruta') ORDER BY o.id""", (v["id"],)):
             o = quien_retira(dict(o))
             if o["a_domicilio"]: o["direccion"] = "🚪 A DOMICILIO: " + (o["direccion"] or o["ciudad"] or "falta la dirección")   # la agencia lo lleva a la puerta
             o["lleva"] = lo_que_lleva(con, o["id"], lambda ya, n, t: f"{ya + 1}/{t}" if n <= 1 else f"{ya + 1}-{ya + n}/{t}")[0]
@@ -7605,7 +7646,8 @@ def viajes_por_llevar(con, nombre):
             dest = destino_pack(k)[1]
             o = quien_retira(o) | {"id": None, "pack_id": k["id"], "numero": k["orden"] or "", "ciudad": dest, "direccion": dest, "lleva": f"{lleva_pack(k, con)} · {repuesto_de_pack(k)[1]}"}
             v["paquetes"].append(o)
-    return viajes
+        v["pedidos"] = len(v["paquetes"])   # lo que ya se entregó (Gladys, 30 nov) no sale como 'por llevar'
+    return [v for v in viajes if v["paquetes"]]
 
 
 def ruta_despachador(con, nombre, hoy):

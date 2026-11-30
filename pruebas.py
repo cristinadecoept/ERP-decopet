@@ -4156,6 +4156,45 @@ def _():
         con.close()
 
 
+@prueba("Viaje a la agencia: el pedido que pasa a otro día sale del viaje de hoy y va al de ese día; lo ya entregado no sale por llevar; entregar lo último cierra el viaje")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today(); h = hoy.isoformat(); man = (hoy + datetime.timedelta(days=1)).isoformat()
+        con.execute("UPDATE ordenes SET viaje_id=NULL")
+        p = con.execute("SELECT id FROM productos WHERE tipo='producto' AND requiere_color=0 LIMIT 1").fetchone()["id"]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,cedula,ciudad) VALUES ('Rosana Viaje','Rosana','V9','Mérida')").lastrowid
+        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,monto,pedidos) VALUES (?,'Ingrid','MRW',2,4)", (h,)).lastrowid
+        ids = []
+        for n in ("#VA1", "#VA2", "#VA3", "#VA4"):
+            o = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,fecha_prometida,viaje_id) VALUES (?,?,'pendiente','pagada',40,0,'nacional','MRW',?,?)", (n, cid, h, v)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Rampa',1,40,40)", (o, p)); ids.append(o)
+        con.execute("UPDATE ordenes SET estado='entregada', fecha_entrega=? WHERE id=?", (h, ids[0]))   # Gladys: ya se entregó
+        con.commit(); sesion_de(c, "admin")
+        for o in ids[2:]: c.post(f"/ordenes/{o}/fecha?volver=/operaciones", data={"fecha": man}, follow_redirects=False)
+        hoy_v = [x for x in A.viajes_por_llevar(con, "Ingrid") if x["fecha"][:10] == h]
+        assert len(hoy_v) == 1 and [x["numero"] for x in hoy_v[0]["paquetes"]] == ["#VA2"] and hoy_v[0]["pedidos"] == 1, hoy_v
+        nuevos = {r["viaje_id"] for r in con.execute(f"SELECT viaje_id FROM ordenes WHERE id IN ({ids[2]},{ids[3]})")}
+        assert len(nuevos) == 1, "los dos van al mismo viaje de mañana"
+        w = con.execute("SELECT * FROM viajes_agencia WHERE id=?", (nuevos.pop(),)).fetchone()
+        assert (w["fecha"], w["despachador"], w["agencia"], w["monto"], w["pedidos"]) == (man, "Ingrid", "MRW", 2, 2), dict(w)
+        # esperar aviso: sale del viaje
+        c.post(f"/ordenes/{ids[3]}/fecha?volver=/operaciones", data={"espera": "1"}, follow_redirects=False)
+        assert con.execute("SELECT viaje_id FROM ordenes WHERE id=?", (ids[3],)).fetchone()[0] is None
+        # entregar lo último del viaje de hoy: el viaje cuenta como llevado
+        c.post(f"/ordenes/{ids[1]}/estado", data={"estado": "entregada"}, follow_redirects=False)
+        assert con.execute("SELECT llevado_en FROM viajes_agencia WHERE id=?", (v,)).fetchone()[0], "el viaje se hizo"
+        # la migración del 30 nov: #9414 y #9415 al viaje del 1/12
+        v2 = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,monto,pedidos) VALUES ('2026-11-30','Ingrid','MRW',2,3)").lastrowid
+        for n, f in (("#9411", "2026-11-30"), ("#9414", "2026-12-01"), ("#9415", "2026-12-01")):
+            con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,fecha_prometida,viaje_id) VALUES (?,?,'pendiente','pagada',40,0,'nacional','MRW',?,?)", (n, cid, f, v2))
+        con.executescript((A.BASE / "migraciones" / "028_rosana_y_jade_al_viaje_de_manana.sql").read_text())
+        r = {x["numero"]: x["fecha"] for x in con.execute("SELECT o.numero, v.fecha FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.numero IN ('#9411','#9414','#9415')")}
+        assert r == {"#9411": "2026-11-30", "#9414": "2026-12-01", "#9415": "2026-12-01"}, r
+        assert con.execute("SELECT pedidos FROM viajes_agencia WHERE id=?", (v2,)).fetchone()[0] == 1
+        con.close()
+
+
 @prueba("Hoy en el taller: lo de Tealca (Catia) no dice 'embalar', aunque no tenga viaje; otra oficina de Tealca u otra agencia, sí")
 def _():
     assert A.no_se_embala("Tealca", "Catia") and A.no_se_embala("tealca", None) and A.no_se_embala("Tealca", "")
