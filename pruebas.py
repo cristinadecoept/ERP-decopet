@@ -3701,6 +3701,35 @@ def _():
         con.close()
 
 
+@prueba("Operaciones: 'Quitar entrega' en un repuesto prepagado agendado lo devuelve a sin programar y sale de la lista; un delivery ya cobrado no se pierde")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy_ = datetime.date.today().isoformat()
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Evelia Prepquita','Evelia')").lastrowid
+        o = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega) VALUES ('#8346',?,'entregada','pagada',24,0,'delivery')", (cid,)).lastrowid
+        def prep(pagado):
+            return con.execute("""INSERT INTO repuestos_prepagados (cliente_id,orden_id,tamano,pagado_en,fecha_programada,tipo_entrega,despachador,delivery,delivery_pagado)
+                                  VALUES (?,?,'Grande','2026-05-01',?,'delivery','Ingrid',5,?)""", (cid, o, hoy_, pagado)).lastrowid
+        r1 = prep(0); con.commit()
+        sesion_de(c, "admin")
+        assert "Evelia Prepquita" in c.get("/operaciones?cola=todo").text
+        assert f"/prepagados/{r1}/desprogramar" in c.get("/operaciones?cola=todo").text, "el botón está en Otro día"
+        c.post(f"/prepagados/{r1}/desprogramar", data={"volver": "/operaciones"})
+        r = con.execute("SELECT * FROM repuestos_prepagados WHERE id=?", (r1,)).fetchone()
+        assert r["fecha_programada"] is None and r["despachador"] is None and r["delivery"] == 0 and r["entregado_en"] is None
+        assert "Evelia Prepquita" not in c.get("/operaciones?cola=todo").text
+        assert "Evelia Prepquita" in c.get("/prepagados?ver=sin_programar").text, "vuelve a sin programar"
+        con.execute("DELETE FROM repuestos_prepagados WHERE id=?", (r1,)); r2 = prep(1); con.commit()
+        c.post(f"/prepagados/{r2}/desprogramar", data={"volver": "/operaciones"})
+        r = con.execute("SELECT * FROM repuestos_prepagados WHERE id=?", (r2,)).fetchone()
+        assert r["fecha_programada"] is None and r["delivery_pagado"] == 1 and r["delivery"] == 5, "lo ya cobrado queda anotado"
+        con.execute("UPDATE repuestos_prepagados SET fecha_programada=? WHERE id=?", (hoy_, r2)); con.commit()
+        sesion_de(c, "taller"); c.post(f"/prepagados/{r2}/desprogramar")
+        assert con.execute("SELECT fecha_programada FROM repuestos_prepagados WHERE id=?", (r2,)).fetchone()[0] == hoy_, "el taller no puede"
+        con.close()
+
+
 @prueba("Buscar sin acentos: 'veronica gomez' encuentra a 'Verónica Gómez' en Clientes, Órdenes y Mascotas")
 def _():
     with erp_de_prueba() as c:

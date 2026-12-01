@@ -6596,6 +6596,21 @@ def pack_no_recibio(request: Request, pid: int, fue: str = Form(""), motivo: str
     return RedirectResponse(volver or "/operaciones", status_code=303)
 
 
+@app.post("/prepagados/{rid}/desprogramar")
+def prepagado_desprogramar(request: Request, rid: int, volver: str = Form(""), con=Depends(db)):
+    """Se agendó un repuesto prepagado y el cliente al final no puede recibir (Cristina, 1 dic): sale de Operaciones
+    y vuelve a 'sin programar'. Si el delivery ya se había cobrado, eso no se borra: queda para la próxima vez."""
+    if "reprogramar" not in PERMISOS[rol_de(request)]: return RedirectResponse("/operaciones", status_code=303)
+    k = con.execute("SELECT orden_id, delivery_pagado FROM repuestos_prepagados WHERE id=? AND entregado_en IS NULL", (rid,)).fetchone()
+    if k:
+        con.execute("UPDATE repuestos_prepagados SET en_ruta=0, fecha_programada=NULL, tipo_entrega=NULL, despachador=NULL, agencia=NULL, envio=NULL" +
+                    ("" if k["delivery_pagado"] else ", delivery=0") + " WHERE id=?", (rid,))
+        con.execute("DELETE FROM cargas_taller WHERE prepagado_id=? AND listo_en IS NULL", (rid,))
+        if k["orden_id"]: registrar(con, k["orden_id"], uid_de(request), "estado", "Se quitó la entrega del repuesto: queda sin programar")
+        con.commit()
+    return RedirectResponse(volver_seguro(volver) or "/operaciones", status_code=303)
+
+
 @app.post("/prepagados/{rid}/no-recibio")
 def prepagado_no_recibio(request: Request, rid: int, fue: str = Form(""), motivo: str = Form(""), fecha: str = Form(""), volver: str = Form(""), con=Depends(db)):
     if rol_de(request) not in ("admin", "logistica"): return RedirectResponse("/operaciones", status_code=303)
