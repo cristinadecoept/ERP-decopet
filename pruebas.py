@@ -3705,7 +3705,7 @@ def _():
         con.close()
 
 
-@prueba("Operaciones: el cobro del delivery anotado como línea del pedido no sale en Productos; solo lo que se lleva")
+@prueba("Operaciones y Órdenes: el cobro del delivery anotado como línea del pedido no sale en Productos; solo lo que se lleva")
 def _():
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB)
@@ -3719,6 +3719,9 @@ def _():
         sesion_de(c, "admin"); h = c.get("/operaciones?cola=todo").text
         fila = h[h.index("Cristy Linea"):][:3000]
         assert "Porche Visible" in fila and "1× Delivery" not in fila
+        h = c.get("/ordenes?estado=todas").text
+        fila = h[h.index("Cristy Linea"):][:2000]
+        assert "Porche Visible" in fila and "1× Delivery" not in fila, "en Órdenes tampoco: ya está en la columna Delivery y en el total"
 
 
 @prueba("Operaciones: 'Quitar entrega' en un retiro de pack programado por error lo deja sin programar y sale de la lista; un delivery ya cobrado no se pierde")
