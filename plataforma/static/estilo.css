@@ -1737,4 +1737,9 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 .res-desp>.op-res{margin-top:12px;background:var(--sup);border-radius:18px;padding:16px;box-shadow:var(--sombra)}
 /* Mis entregas: lo que el despachador todavía no había visto */
 .aviso-nuevos{background:var(--verde-tinte);color:var(--verde-osc);font-weight:700;font-size:14.5px;border-radius:12px;padding:10px 14px;margin:-4px 0 14px}
-.pack-tag.nuevo-tag{margin-left:6px;color:#fff;background:var(--naranja)}
+.nuevo-tag{display:inline-flex;align-items:center;gap:5px;margin-left:8px;vertical-align:2px;padding:3px 10px 3px 7px;border-radius:99px;
+  font-size:11.5px;font-weight:800;color:#fff;white-space:nowrap;
+  background:linear-gradient(135deg,#3b82f6 0%,#6d5df6 55%,#a855f7 100%);box-shadow:0 3px 10px -3px rgba(109,93,246,.65),inset 0 1px 0 rgba(255,255,255,.3)}
+.nuevo-tag i{font-style:normal;font-size:13px;line-height:1;display:inline-block;animation:nuevo-moto 1.4s ease-in-out infinite}
+@keyframes nuevo-moto{0%,100%{transform:translateX(0)}50%{transform:translateX(2px) rotate(-6deg)}}
+@media (prefers-reduced-motion:reduce){.nuevo-tag i{animation:none}}
