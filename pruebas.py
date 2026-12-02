@@ -1449,9 +1449,24 @@ def _():
         fila = h[h.index("<b>Sofia"):][:200]; assert "Nuevo" in fila, fila
         fila = h[h.index("<b>Ramona"):][:200]; assert "Nuevo" not in fila, fila
         h = c.get("/mis-entregas").text
-        assert "aviso-nuevos" not in h and "Nuevo" in h[h.index("<b>Sofia"):][:200], "si recarga, la etiqueta sigue un rato; el aviso ya no"
+        assert "tienes 1 pedido nuevo" in h and "Nuevo" in h[h.index("<b>Sofia"):][:200], "si recarga, la etiqueta y el aviso siguen un rato (cuentan lo mismo)"
+        # lo de mañana no se avisa hoy (Cristina, 3 dic): ni etiqueta ni aviso, y queda como visto
+        manana_ = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        om = pedido("#7703", "Teresa Manana"); con.execute("UPDATE ordenes SET fecha_prometida=? WHERE id=?", (manana_, om)); con.commit()
+        h = c.get("/mis-entregas").text
+        assert "Teresa" in h and "Nuevo" not in h[h.index("<b>Teresa"):][:200] and "tienes 1 pedido nuevo" in h, re.findall(r"tienes[^<]{0,40}", h)
+        assert con.execute("SELECT nuevo FROM vistos_despachador WHERE item=?", (f"orden:{om}",)).fetchone()[0] == 0
+        # aunque no haya abierto el portal ayer: lo que se cargó ayer para hoy no le sale como nuevo hoy
+        ayer = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion,creado_en) "
+                           "SELECT '#7704',cliente_id,'pendiente','pagada',98,0,'delivery',despachador,fecha_prometida,direccion,datetime('now','localtime','-1 day') FROM ordenes WHERE id=?", (om,)).lastrowid
+        con.execute("UPDATE ordenes SET fecha_prometida=? WHERE id=?", (hoy_, ayer))
+        con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) SELECT ?,producto_id,nombre,cantidad,precio,total FROM orden_lineas WHERE orden_id=?", (ayer, om)); con.commit()
+        h = c.get("/mis-entregas").text
+        assert "tienes 1 pedido nuevo" in h, re.findall(r"tienes[^<]{0,40}", h)
+        assert con.execute("SELECT nuevo FROM vistos_despachador WHERE item=?", (f"orden:{ayer}",)).fetchone()[0] == 0, "cargado ayer: no es nuevo"
         con.execute("UPDATE vistos_despachador SET visto_en='2020-01-01 00:00:00'"); con.commit()
-        assert "nuevo-tag" not in c.get("/mis-entregas").text, "después se quita"
+        h = c.get("/mis-entregas").text
+        assert "nuevo-tag" not in h and "aviso-nuevos" not in h, "después se quita"
         con.close()
 
 @prueba("Migración 029: lo que el despachador ya tenía antes de publicar 'Nuevo' queda como visto; lo montado después (Monica, #9430) o pasado después a delivery (Adrian, #9428) le sale como nuevo")
