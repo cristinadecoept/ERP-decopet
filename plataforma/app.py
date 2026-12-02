@@ -182,7 +182,9 @@ def _entradas_de(con, oid):
     if not pagos: return []
     dia_o = (o["creado_en"] or "")[:10]
     lineas = con.execute("SELECT * FROM orden_lineas WHERE orden_id=? ORDER BY id", (oid,)).fetchall()
-    ivaf = 1 + o["iva"] / o["subtotal"] if (o["iva"] or 0) > 0 and (o["subtotal"] or 0) > 0 else 1
+    # el IVA / recargo de Cashea va solo sobre los productos de la orden: el delivery agregado aparte no lo lleva (Cristina, 2 dic: #9421, delivery $5 salía $5.76)
+    sub_prod = round(sum(l["total"] or 0 for l in lineas if not l["extra_en"]), 2)
+    ivaf = 1 + o["iva"] / sub_prod if (o["iva"] or 0) > 0 and sub_prod > 0 else 1
     despues = [l for l in lineas if l["extra_en"] and l["extra_en"] != dia_o]          # se agregó otro día
     es_deliv = lambda l: "delivery" in (l["nombre"] or "").lower()
     base = round((o["total"] or 0) - sum(l["total"] or 0 for l in despues), 2)        # el pedido tal como se vendió ese día

@@ -1728,6 +1728,23 @@ def _():
         assert filas["Delivery"]["forma"] == "Pago Móvil VES" and filas["Delivery"]["linea"] == 21, filas["Delivery"]
         con.close()
 
+@prueba("Registro de ventas: en un pedido con Cashea y delivery agregado aparte, el delivery sale con su monto exacto ($5, no $5.76) y el recargo queda en el producto")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono) VALUES (55,'Milena Cashea','Milena','04141112237')")
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,iva,delivery,total,tipo_entrega,canal,creado_en)
+                             VALUES ('#81',55,'pendiente','pagada',90,13.6,5,103.6,'delivery','cashea','2026-12-01 11:39:40')""").lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total) VALUES (?,'Rampa Para Perros Mini',1,85,85)", (oid,))
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total,extra_en) VALUES (?,'Delivery',1,5,5,'2026-12-01')", (oid,))
+        for forma, monto, fecha in (("BNC Cashea", 98.6, "2026-12-01 11:39"), ("Pago Móvil VES", 5, "2026-12-01")):
+            con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (?,?,?,?,'USD',?,'confirmado')", (oid, forma, monto, monto, fecha))
+        con.commit()
+        filas = {f["producto"]: f for f in A._entradas_de(con, oid)}
+        assert filas["Delivery"]["linea"] == 5 and filas["Delivery"]["precio"] == 5 and filas["Delivery"]["forma"] == "Pago Móvil VES", filas["Delivery"]
+        assert filas["Rampa Para Perros Mini"]["linea"] == 98.6 and filas["Rampa Para Perros Mini"]["forma"] == "BNC Cashea", filas["Rampa Para Perros Mini"]
+        con.close()
+
 @prueba("Subir ubicación: sirve el link sin https:// o con texto alrededor; la dirección escrita no se guarda y se avisa")
 def _():
     assert A.link_de_maps("maps.app.goo.gl/abc123") == "https://maps.app.goo.gl/abc123"
