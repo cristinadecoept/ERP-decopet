@@ -1454,6 +1454,22 @@ def _():
         assert "nuevo-tag" not in c.get("/mis-entregas").text, "después se quita"
         con.close()
 
+@prueba("Migración 029: lo que el despachador ya tenía antes de publicar 'Nuevo' queda como visto; lo montado después (Monica, #9430) o pasado después a delivery (Adrian, #9428) le sale como nuevo")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        d = A.DESPACHADORES[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Monica Migra','Monica')").lastrowid
+        viejo = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,total,origen_excel,tipo_entrega,despachador,creado_en) VALUES ('#9424',?,'pendiente',98,0,'delivery',?,'2026-12-02 08:31:39')", (cid, d)).lastrowid
+        nuevo = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,total,origen_excel,tipo_entrega,despachador,creado_en) VALUES ('#9430',?,'pendiente',24,0,'delivery',?,'2026-12-02 12:01:38')", (cid, d)).lastrowid
+        cambiado = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,total,origen_excel,tipo_entrega,despachador,creado_en) VALUES ('#9428',?,'pendiente',74.6,0,'delivery',?,'2026-12-02 11:16:23')", (cid, d)).lastrowid
+        con.execute("INSERT INTO historial (orden_id,accion,detalle,creado_en) VALUES (?,'entrega','tipo_entrega: pickup → delivery','2026-12-02 11:54:42')", (cambiado,))
+        con.execute("DELETE FROM vistos_despachador")
+        con.executescript((A.MIGRACIONES / "029_lo_que_ya_tenian_los_despachadores.sql").read_text(encoding="utf-8"))
+        nuevos, n = A.pedidos_nuevos(con, d, [f"orden:{viejo}", f"orden:{nuevo}", f"orden:{cambiado}"], guardar=False)
+        assert nuevos == {f"orden:{nuevo}", f"orden:{cambiado}"} and n == 2, (nuevos, n)
+        con.close()
+
 @prueba("Inventario: el taller avisa que algo se está agotando; a Cristina le llega en Inicio una sola vez hasta que lo resuelva")
 def _():
     with erp_de_prueba() as c:
