@@ -332,3 +332,5 @@ CREATE TABLE IF NOT EXISTS intentos (
 CREATE TABLE IF NOT EXISTS accesos_registro (
   id INTEGER PRIMARY KEY, cuando TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   quien_id INTEGER, persona_id INTEGER NOT NULL, que TEXT NOT NULL);
+-- ---------- QUÉ YA VIO CADA DESPACHADOR en Mis entregas: lo que no está aquí le sale como 'Nuevo' (Cristina, 2 dic)
+CREATE TABLE IF NOT EXISTS vistos_despachador (despachador TEXT NOT NULL, item TEXT NOT NULL, visto_en TEXT NOT NULL, nuevo INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (despachador, item));

@@ -1735,3 +1735,6 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 .res-desp>summary::-webkit-details-marker{display:none}.res-desp>summary::after{content:"›";transform:rotate(90deg);font-size:15px}.res-desp[open]>summary::after{transform:rotate(-90deg)}
 .res-orden{margin-top:0}.res-orden>.resumen{margin-top:12px}
 .res-desp>.op-res{margin-top:12px;background:var(--sup);border-radius:18px;padding:16px;box-shadow:var(--sombra)}
+/* Mis entregas: lo que el despachador todavía no había visto */
+.aviso-nuevos{background:var(--verde-tinte);color:var(--verde-osc);font-weight:700;font-size:14.5px;border-radius:12px;padding:10px 14px;margin:-4px 0 14px}
+.pack-tag.nuevo-tag{margin-left:6px;color:#fff;background:var(--naranja)}

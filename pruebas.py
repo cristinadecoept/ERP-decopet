@@ -1424,6 +1424,36 @@ def _():
         assert "madera rajada" not in c.get("/inventario/casos").text, "el despachador no entra"
         con.close()
 
+@prueba("Mis entregas: el pedido que se le asigna al despachador después de su última visita sale con 'Nuevo' y arriba 'tienes pedidos nuevos'; lo que ya vio no, y Cristina mirando no lo marca como visto")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy_ = datetime.date.today().isoformat(); d = A.DESPACHADORES[0]
+        pr = con.execute("SELECT id FROM productos WHERE sku LIKE 'PRO-%' LIMIT 1").fetchone()["id"]
+        def pedido(num, nombre):
+            cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES (?,?,'04141112299')", (nombre, nombre.split()[0])).lastrowid
+            o = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion)
+                               VALUES (?,?,'pendiente','pagada',98,0,'delivery',?,?,'La Trinidad')""", (num, cid, d, hoy_)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'El Porche Versión PRO Grande',1,98,98)", (o, pr))
+            con.commit(); return o
+        pedido("#7701", "Ramona Vieja")
+        sesion_de(c, "despachador")
+        h = c.get("/mis-entregas").text
+        assert "Ramona" in h and "nuevo-tag" not in h and "aviso-nuevos" not in h, "la primera vez no se marca lo que ya tenía"
+        pedido("#7702", "Sofia Nueva")
+        sesion_de(c, "admin"); c.cookies.set("ver_desp", d)
+        assert "aviso-nuevos" in c.get("/mis-entregas").text, "Cristina ve cómo le va a salir"
+        sesion_de(c, "despachador")
+        h = c.get("/mis-entregas").text
+        assert "tienes 1 pedido nuevo" in h, re.findall(r"tienes[^<]{0,40}", h)
+        fila = h[h.index("<b>Sofia"):][:200]; assert "Nuevo" in fila, fila
+        fila = h[h.index("<b>Ramona"):][:200]; assert "Nuevo" not in fila, fila
+        h = c.get("/mis-entregas").text
+        assert "aviso-nuevos" not in h and "Nuevo" in h[h.index("<b>Sofia"):][:200], "si recarga, la etiqueta sigue un rato; el aviso ya no"
+        con.execute("UPDATE vistos_despachador SET visto_en='2020-01-01 00:00:00'"); con.commit()
+        assert "nuevo-tag" not in c.get("/mis-entregas").text, "después se quita"
+        con.close()
+
 @prueba("Inventario: el taller avisa que algo se está agotando; a Cristina le llega en Inicio una sola vez hasta que lo resuelva")
 def _():
     with erp_de_prueba() as c:

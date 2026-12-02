@@ -7328,6 +7328,34 @@ def resumen_despachador(con, nombre, hoy):
     return r | {"zonas": zonas, "ultimo_pago": ult}
 
 
+def clave_ruta(f):
+    """Cómo se llama una entrega de la ruta del despachador: 'orden:12', 'pack:3' o 'prep:7'."""
+    return f"{f.get('kind') or 'orden'}:{f.get('id') or f.get('rid')}"
+
+def clave_paquete(o):
+    """Un paquete de un viaje a la agencia: su pack o su pedido."""
+    return f"pack:{o['pack_id']}" if o.get("pack_id") else f"orden:{o['id']}"
+
+NUEVO_HORAS = 1   # la etiqueta 'Nuevo' se queda un rato después de verla, por si recarga la página
+
+def pedidos_nuevos(con, nombre, items, guardar=True):
+    """Lo que el despachador todavía no había visto en Mis entregas (Cristina, 2 dic): sale con 'Nuevo' y arriba
+    'tienes pedidos nuevos'. La primera vez que entra no se le marca nada (todo lo que ya tenía no es nuevo).
+    Cuando la que mira es Cristina ('ver como'), no cuenta como visto."""
+    vistos = {r["item"]: (r["visto_en"] if r["nuevo"] else "") for r in con.execute("SELECT item, visto_en, nuevo FROM vistos_despachador WHERE despachador=?", (nombre,))}
+    ahora = datetime.datetime.now(); limite = (ahora - datetime.timedelta(hours=NUEVO_HORAS)).isoformat(" ", "seconds")
+    primera = not vistos
+    sin_ver = [x for x in dict.fromkeys(items) if x not in vistos]
+    if primera: sin_ver.append("")   # la marca de que ya entró una vez, aunque ese día no tuviera nada
+    if guardar and sin_ver:
+        con.executemany("INSERT OR IGNORE INTO vistos_despachador (despachador, item, visto_en, nuevo) VALUES (?,?,?,?)",
+                        [(nombre, x, ahora.isoformat(" ", "seconds"), 0 if primera else 1) for x in sin_ver])
+        con.commit()
+    if primera: return set(), 0
+    nuevos = set(sin_ver) | {x for x in items if x in vistos and vistos[x] > limite}
+    return nuevos, len(sin_ver)
+
+
 @app.get("/mis-entregas", response_class=HTMLResponse)
 def mis_entregas(request: Request, con=Depends(db)):
     """La pantalla del despachador: lo que le toca hoy, lo que se le debe y lo que ha entregado.
@@ -7380,7 +7408,9 @@ def mis_entregas(request: Request, con=Depends(db)):
     viajes_manana = [v for v in viajes_pend if (v["fecha"] or "")[:10] == manana]
     viajes_pend = [v for v in viajes_pend if (v["fecha"] or "")[:10] <= hoy.isoformat()]
     en_caja = round(sum(p["monto_usd"] or 0 for p in efectivo_que_tiene(con, nombre)), 2) if nombre else 0   # efectivo de Decopet que tiene y debe entregar
-    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, viendo=viendo, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
+    items = [clave_ruta(f) for f in ruta + ruta_manana] + [clave_paquete(o) for v in viajes_pend + viajes_manana for o in v["paquetes"]]
+    nuevos, n_nuevos = pedidos_nuevos(con, nombre, items, guardar=not viendo)
+    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
                   ruta_cobrar=sum(f["cobrar"] + sum(t["saldo"] for t in f.get("tambien_cobrar") or []) for f in ruta),
                   hist=hist_todo, pagos=pagos, hoy_iso=hoy.isoformat(), manana_iso=manana, viajes_pend=viajes_pend, tarifas_dil=tarifas_diligencia(con),
                   ganado_mes=round(sum(h["pago"] for h in hist if h["estado"] == "entregada" and (h["fecha"] or "")[:7] == mes), 2),
