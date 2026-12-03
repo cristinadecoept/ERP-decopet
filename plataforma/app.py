@@ -497,6 +497,42 @@ def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=
     return "\n".join(lin)
 
 
+_HORA_RE = r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|a\.\s*m\.?|pm|p\.\s*m\.?|m\b|del mediod[ií]a|mediod[ií]a)?"
+
+def franja_rango(franja):
+    """La hora que pidió el cliente ('Horario / franja' de la orden: '7 pm', '1 – 4 pm', 'Antes de la 1pm', 'después de
+    las 3') como 'HH:MM|HH:MM' (desde|hasta, vacío si no tiene); '' si no se entiende. Con eso la ventanita de Mis entregas
+    pone las horas y no deja darle al cliente una hora que no le sirve (Cristina, 4 dic). Sin am/pm: de 1 a 7 es de tarde."""
+    t = unicodedata.normalize("NFKC", str(franja or "")).lower().strip()
+    if not t: return ""
+    t = re.sub(r"(?<!\d)(\d{1,2})(\d{2})(?!\d)", r"\1:\2", t)   # '630 a 730pm', '130pm'
+    hs = list(re.finditer(_HORA_RE, t))
+    hs = [m for m in hs if 0 < int(m.group(1)) <= 24 and int(m.group(2) or 0) < 60]
+    if not hs or len(hs) > 2: return ""
+    def suf(m):
+        x = (m.group(3) or "").replace(" ", "").replace(".", "")
+        return "pm" if x.startswith("p") or x in ("m",) or "medio" in x else ("am" if x.startswith("a") else "")
+    def a24(h, mi, sf):
+        if sf == "pm" and h < 12: h += 12
+        elif sf == "am" and h == 12: h = 0
+        elif not sf and 1 <= h <= 7: h += 12
+        return h * 60 + mi
+    def hhmm(v): return f"{v // 60:02d}:{v % 60:02d}"
+    if len(hs) == 2:
+        (m1, m2) = hs; s1, s2 = suf(m1), suf(m2)
+        h1, h2 = int(m1.group(1)), int(m2.group(1))
+        b = a24(h2, int(m2.group(2) or 0), s2)
+        if s1: a = a24(h1, int(m1.group(2) or 0), s1)
+        elif s2 == "pm" and h1 < 12 and (h1 + 12) * 60 <= b: a = (h1 + 12) * 60 + int(m1.group(2) or 0)   # '1 – 4 pm'
+        elif s2: a = (h1 % 12 if s2 == "am" else h1) * 60 + int(m1.group(2) or 0)                     # '11 – 2 pm'
+        else: a = a24(h1, int(m1.group(2) or 0), "")
+        return f"{hhmm(a)}|{hhmm(b)}" if a < b else ""
+    m = hs[0]; v = a24(int(m.group(1)), int(m.group(2) or 0), suf(m))
+    if re.search(r"\bantes\b|\bhasta\b", t): return f"|{hhmm(v)}"
+    if re.search(r"despu[eé]s|a partir|desde", t): return f"{hhmm(v)}|"
+    return f"{hhmm(v)}|{hhmm(v)}"
+
+
 def wa_aviso(tel, cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None):
     """WhatsApp del cliente con el aviso ya escrito, para que el despachador solo le dé a enviar. Al tocarlo además se
     copia (ver mis_entregas.html): WhatsApp Web daña los emojis que llegan por enlace y así se pueden pegar bien."""
@@ -508,6 +544,7 @@ def wa_aviso(tel, cliente, despachador, lleva, manana=False, direccion=None, map
 tpl.env.filters.update(usd=usd_html, fecha=fmt_fecha, hace=hace, dia=fmt_dia, wa=wa)
 tpl.env.globals["wa_aviso"] = wa_aviso
 tpl.env.globals["texto_aviso"] = texto_aviso
+tpl.env.globals["franja_rango"] = franja_rango
 tpl.env.globals["navegacion"] = navegacion
 def wa_api(tel):
     """Chat de WhatsApp por el enlace directo (api.whatsapp.com): wa.me daña los emojis del texto al redirigir."""

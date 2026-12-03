@@ -335,6 +335,15 @@ def _():
     h = open(BASE / "templates" / "mis_entregas.html", encoding="utf-8").read()
     assert 'id="dlg-hora"' in h and h.count("hora=True") == h.count("texto_aviso("), "en Mis entregas todo WhatsApp al cliente pide las horas"
 
+@prueba("La hora que pidió el cliente (Horario / franja) se entiende para que el despachador no le dé otra")
+def _():
+    casos = {"7 pm": "19:00|19:00", "130pm": "13:30|13:30", "Antes de la 1pm": "|13:00", "630 a 730pm": "18:30|19:30", "1 a 3pm": "13:00|15:00",
+             "Entre 11 a 3pm": "11:00|15:00", "Despues de las 2pm": "14:00|", " Entre 3 a 430pm": "15:00|16:30", "10 am - 1 pm": "10:00|13:00",
+             "11:30 am": "11:30|11:30", "": "", "cuando pueda": ""}
+    for t, r in casos.items(): assert A.franja_rango(t) == r, (t, A.franja_rango(t), r)
+    h = open(BASE / "templates" / "mis_entregas.html", encoding="utf-8").read()
+    assert h.count("data-fr=") == h.count("data-msj="), "toda la ventanita sabe la hora del cliente"
+
 @prueba("La ubicación guardada en la dirección habitual del cliente se usa en su pedido, solo si va a esa misma dirección")
 def _():
     con = base_limpia()

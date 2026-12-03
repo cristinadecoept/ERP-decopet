@@ -43,8 +43,8 @@
 <div class="tabla">
 {% if ruta %}<table data-cols="Quién:15|Dirección:17|Productos:13|Falta pagar:10|Status:14|Marcar como:31" class="me-t"><tr><th>Quién</th><th>Dirección</th><th>Productos</th><th>Falta pagar</th><th>Status</th><th style="text-align:right">Marcar como</th></tr>
 {% for f in ruta %}<tr>
- <td class="me-quien"><b>{{ f.quien }}</b>{% if (('orden:' ~ f.id) if f.kind == 'orden' or not f.kind else (f.kind ~ ':' ~ f.rid)) in nuevos %}<span class="nuevo-tag"><i aria-hidden="true">🛵</i>Nuevo pedido</span>{% endif %}{% if f.franja %}<span class="pack-tag hora-tag"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ f.franja }}</span>{% endif %}{% if f.telefono %}<div><a class="wa-link" href="{{ wa_aviso(f.telefono, f.quien, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.quien, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad, hora=True) }}" {% if f.recibe %}data-cliente="{{ f.quien }}" data-recibe="{{ f.recibe }}"{% if f.recibe_tel %} data-recibe-href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad) }}" data-recibe-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad, hora=True) }}"{% endif %}{% endif %} target="_blank" rel="noreferrer">WhatsApp ↗</a></div>{% endif %}
-  {% if f.recibe %}<div class="recibe-t">Recibe: <b>{{ f.recibe }}</b>{% if f.recibe_tel %} · <a class="wa-link" href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad, hora=True) }}" target="_blank" rel="noreferrer">WhatsApp ↗</a>{% endif %}</div>{% endif %}</td>
+ <td class="me-quien"><b>{{ f.quien }}</b>{% if (('orden:' ~ f.id) if f.kind == 'orden' or not f.kind else (f.kind ~ ':' ~ f.rid)) in nuevos %}<span class="nuevo-tag"><i aria-hidden="true">🛵</i>Nuevo pedido</span>{% endif %}{% if f.franja %}<span class="pack-tag hora-tag"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ f.franja }}</span>{% endif %}{% if f.telefono %}<div><a class="wa-link" href="{{ wa_aviso(f.telefono, f.quien, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.quien, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad, hora=True) }}" data-dir="{{ f.direccion or '' }}" data-lleva="{{ f.que_lleva or '' }}" data-franja="{{ f.franja or '' }}" data-fr="{{ franja_rango(f.franja) }}" {% if f.recibe %}data-cliente="{{ f.quien }}" data-recibe="{{ f.recibe }}"{% if f.recibe_tel %} data-recibe-href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad) }}" data-recibe-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad, hora=True) }}"{% endif %}{% endif %} target="_blank" rel="noreferrer">WhatsApp ↗</a></div>{% endif %}
+  {% if f.recibe %}<div class="recibe-t">Recibe: <b>{{ f.recibe }}</b>{% if f.recibe_tel %} · <a class="wa-link" href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, False, f.direccion, f.maps, f.ciudad, hora=True) }}" data-dir="{{ f.direccion or '' }}" data-lleva="{{ f.que_lleva or '' }}" data-franja="{{ f.franja or '' }}" data-fr="{{ franja_rango(f.franja) }}" target="_blank" rel="noreferrer">WhatsApp ↗</a>{% endif %}</div>{% endif %}</td>
  <td class="me-dir" data-t="Dirección">{% if f.direccion %}<span class="dir-t">{{ f.direccion }}</span>{% else %}<span class="mini">—</span>{% endif %}{% set nav = navegacion(f.maps, f.direccion, f.ciudad) %}{% if nav.maps or nav.waze %}<div class="mini nav-ir">{{ 'Cómo llegar:' if nav.exacto else 'Sin ubicación · buscar la dirección:' }}{% if nav.maps %} <a href="{{ nav.maps }}" target="_blank" rel="noreferrer">Maps ↗</a>{% endif %}{% if nav.waze %} · <a href="{{ nav.waze }}" target="_blank" rel="noreferrer">Waze ↗</a>{% endif %}</div>{% endif %}</td>
  <td class="mini me-lleva" data-t="Productos">{{ f.que_lleva|lleva_items }}{% if f.factura %}<div class="aviso-factura">🧾 Llevar factura</div>{% endif %}{% for t in f.indicaciones %}<div class="op-nota">📌 {{ t }}</div>{% endfor %}{% for av in f.avisos or [] %}<div class="op-nota" style="background:#fbe9e5;color:#b3321b">⚠️ Le avisaste a Cristina: {{ av.tipo }}{% if av.descripcion %} · “{{ av.descripcion }}”{% endif %}</div>{% endfor %}</td>
  <td style="white-space:nowrap" data-t="Falta pagar">{% if f.cobrar %}<b class="ln-alerta">{{ f.cobrar|usd }}</b>{% elif not f.tambien_cobrar %}<span class="ln-pagado">Nada · ya pagó</span>{% endif %}{% for t in f.tambien_cobrar or [] %}<div><b class="ln-alerta">+ {{ t.saldo|usd }}</b> <span class="mini">{{ t.que }}</span></div>{% endfor %}</td>
@@ -89,8 +89,8 @@
 {% for v in viajes_manana %}{{ tarjeta_viaje(v, True) }}{% endfor %}
 {% endif %}{% if ruta_manana %}<div class="tabla"><table data-cols="Quién:22|Dirección:30|Productos:28|Falta pagar:20" class="me-t"><tr><th>Quién</th><th>Dirección</th><th>Productos</th><th>Falta pagar</th></tr>
 {% for f in ruta_manana %}<tr>
- <td class="me-quien"><b>{{ f.quien }}</b>{% if (('orden:' ~ f.id) if f.kind == 'orden' or not f.kind else (f.kind ~ ':' ~ f.rid)) in nuevos %}<span class="nuevo-tag"><i aria-hidden="true">🛵</i>Nuevo pedido</span>{% endif %}{% if f.franja %}<span class="pack-tag hora-tag"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ f.franja }}</span>{% endif %}{% if f.telefono %}<div><a class="wa-link" href="{{ wa_aviso(f.telefono, f.quien, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.quien, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad, hora=True) }}" {% if f.recibe %}data-cliente="{{ f.quien }}" data-recibe="{{ f.recibe }}"{% if f.recibe_tel %} data-recibe-href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad) }}" data-recibe-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad, hora=True) }}"{% endif %}{% endif %} target="_blank" rel="noreferrer">{{ f.telefono }} · WhatsApp ↗</a></div>{% endif %}
-  {% if f.recibe %}<div class="recibe-t">Recibe: <b>{{ f.recibe }}</b>{% if f.recibe_tel %} · <a class="wa-link" href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad, hora=True) }}" target="_blank" rel="noreferrer">{{ f.recibe_tel }} ↗</a>{% endif %}</div>{% endif %}</td>
+ <td class="me-quien"><b>{{ f.quien }}</b>{% if (('orden:' ~ f.id) if f.kind == 'orden' or not f.kind else (f.kind ~ ':' ~ f.rid)) in nuevos %}<span class="nuevo-tag"><i aria-hidden="true">🛵</i>Nuevo pedido</span>{% endif %}{% if f.franja %}<span class="pack-tag hora-tag"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>{{ f.franja }}</span>{% endif %}{% if f.telefono %}<div><a class="wa-link" href="{{ wa_aviso(f.telefono, f.quien, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.quien, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad, hora=True) }}" data-dir="{{ f.direccion or '' }}" data-lleva="{{ f.que_lleva or '' }}" data-franja="{{ f.franja or '' }}" data-fr="{{ franja_rango(f.franja) }}" {% if f.recibe %}data-cliente="{{ f.quien }}" data-recibe="{{ f.recibe }}"{% if f.recibe_tel %} data-recibe-href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad) }}" data-recibe-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad, hora=True) }}"{% endif %}{% endif %} target="_blank" rel="noreferrer">{{ f.telefono }} · WhatsApp ↗</a></div>{% endif %}
+  {% if f.recibe %}<div class="recibe-t">Recibe: <b>{{ f.recibe }}</b>{% if f.recibe_tel %} · <a class="wa-link" href="{{ wa_aviso(f.recibe_tel, f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad) }}" data-msj="{{ texto_aviso(f.recibe, quien, f.que_lleva, True, f.direccion, f.maps, f.ciudad, hora=True) }}" data-dir="{{ f.direccion or '' }}" data-lleva="{{ f.que_lleva or '' }}" data-franja="{{ f.franja or '' }}" data-fr="{{ franja_rango(f.franja) }}" target="_blank" rel="noreferrer">{{ f.recibe_tel }} ↗</a>{% endif %}</div>{% endif %}</td>
  <td class="me-dir" data-t="Dirección">{% if f.direccion %}<span class="dir-t">{{ f.direccion }}</span>{% else %}<span class="mini">—</span>{% endif %}{% set nav = navegacion(f.maps, f.direccion, f.ciudad) %}{% if nav.maps or nav.waze %}<div class="mini nav-ir">{{ 'Cómo llegar:' if nav.exacto else 'Sin ubicación · buscar la dirección:' }}{% if nav.maps %} <a href="{{ nav.maps }}" target="_blank" rel="noreferrer">Maps ↗</a>{% endif %}{% if nav.waze %} · <a href="{{ nav.waze }}" target="_blank" rel="noreferrer">Waze ↗</a>{% endif %}</div>{% endif %}</td>
  <td class="mini me-lleva" data-t="Productos">{{ f.que_lleva|lleva_items }}{% if f.factura %}<div class="aviso-factura">🧾 Llevar factura</div>{% endif %}</td>
  <td style="white-space:nowrap" data-t="Falta pagar">{% if f.cobrar %}<b class="ln-alerta">{{ f.cobrar|usd }}</b>{% if f.cobrar_forma %}<div class="mini">por {{ f.cobrar_forma }}</div>{% endif %}{% elif not f.tambien_cobrar %}<span class="ln-pagado">Nada · ya pagó</span>{% endif %}{% for t in f.tambien_cobrar or [] %}<div><b class="ln-alerta">+ {{ t.saldo|usd }}</b> <span class="mini">{{ t.que }}</span></div>{% endfor %}</td>
@@ -118,29 +118,44 @@
      <p style="margin:8px 0 0"><button class="btn chico">Avisar a Cristina</button></p></form></details>{% endif %}</td></tr>{% endfor %}</table>
   {% else %}<div class="vacio">No tienes pagos nuevos.</div>{% endif %}</div></div>
 </div>
-<dialog id="dlg-hora" class="dlg"><form method="dialog" onsubmit="return false"><p class="dlg-txt" style="margin-bottom:6px">Hora probable de entrega</p><p class="mini" id="hora-quien" style="margin:0 0 4px"></p>
- <div class="hora-rango"><div><label>Desde</label><input type="time" id="hora-desde" step="900"></div><div><label>Hasta</label><input type="time" id="hora-hasta" step="900"></div></div>
- <p class="mini ln-alerta" id="hora-err" hidden style="margin:8px 0 0"></p>
- <div class="dlg-b" style="margin-top:18px"><button class="btn sec" type="button" onclick="this.closest('dialog').close()">Cancelar</button><button class="btn" type="button" id="hora-ok">Abrir WhatsApp</button></div></form></dialog>
+<dialog id="dlg-hora" class="dlg"><form method="dialog" onsubmit="return false"><p class="dlg-txt" style="margin-bottom:8px">Hora estimada de entrega</p><p class="hora-cliente" id="hora-cliente" hidden></p><div class="hora-ped"><b id="hora-quien"></b><div id="hora-dir"></div><div id="hora-lleva"></div></div>
+ <div class="hora-rango"><div><label>Entre las</label><input type="time" id="hora-desde" step="900"></div><div><label>y las</label><input type="time" id="hora-hasta" step="900"></div></div>
+ <p class="hora-vista" id="hora-vista"></p>
+ <p id="hora-err" hidden style="margin:10px 0 0;color:#b3321b;font-weight:600;font-size:13.5px"></p>
+ <div class="dlg-b" style="margin-top:18px"><button class="btn sec" type="button" onclick="cancelarHora()">Cancelar</button><button class="btn" type="button" id="hora-ok">Listo, ir a WhatsApp</button></div></form></dialog>
 <script>
 // antes de escribirle al cliente, el despachador pone entre qué horas le llega (siempre las dos): el mensaje sale con eso
 function horaTxt(v){let [h,m]=v.split(':').map(Number);const pm=h>=12;h=h%12||12;return h+':'+String(m).padStart(2,'0')+(pm?' pm':' am');}
 function art(t){return t.startsWith('1:')?'la ':'las ';}
-function pedirHora(msj, href, quien){
+// cancelar pregunta antes: así no se pierde por un toque sin querer (Cristina, 4 dic)
+function cancelarHora(){preguntar('¿Seguro que quieres cancelar? No se le va a escribir al cliente.',{si:'Sí, cancelar',no:'No, seguir'}).then(ok=>{if(ok)document.getElementById('dlg-hora').close();});}
+document.getElementById('dlg-hora').addEventListener('cancel',e=>{e.preventDefault();cancelarHora();});
+function llenar(msj,a,b){if(a&&a===b)msj=msj.replace('entre {desde} y {hasta}','a '+art(a)+a);   // la misma hora en las dos: 'a las 7:00 pm'
+ return msj.replace('{desde}',a?art(a)+a:'las ___').replace('{hasta}',b||'___').replace('{a_las_hasta}',b?'a '+art(b)+b:'a esa hora');}
+function pedirHora(msj, href, quien, a){
  const d=document.getElementById('dlg-hora'), de=document.getElementById('hora-desde'), ha=document.getElementById('hora-hasta'), err=document.getElementById('hora-err');
- document.getElementById('hora-quien').textContent=quien||''; err.hidden=true;
+ const pon=(id,t)=>{const e=document.getElementById(id);e.textContent=t||'';e.hidden=!t;};
+ pon('hora-quien',quien); pon('hora-dir',a&&a.dataset.dir?'📍 '+a.dataset.dir:''); pon('hora-lleva',a&&a.dataset.lleva?'📦 '+a.dataset.lleva.replace(/[⟪⟫]/g,''):''); err.hidden=true;
+ // la hora que pidió el cliente ('Horario / franja' de la orden): sale arriba, ya puesta, y no se puede dar otra (Cristina, 4 dic)
+ const fx=a&&a.dataset.franja||'', [fd,fh]=(a&&a.dataset.fr||'|').split('|');
+ pon('hora-cliente',fx?'⚠️ El cliente solo puede recibir: '+fx:'');
+ de.value=fd||''; ha.value=fh||'';
+ const fuera=(x,y)=>{if(!a||!a.dataset.fr)return false; if(fd&&fh&&fd===fh)return !(x<=fd&&fd<=y); return (fd&&x<fd)||(fh&&y>fh);};
+ const vista=()=>{document.getElementById('hora-vista').textContent='💬 “'+llenar(msj.split('\n')[1],de.value&&horaTxt(de.value),ha.value&&horaTxt(ha.value))+'”';};
+ de.oninput=ha.oninput=()=>{vista();err.hidden=true;}; vista();
  document.getElementById('hora-ok').onclick=()=>{
   if(!de.value||!ha.value){err.textContent='Pon las dos horas.';err.hidden=false;return;}
-  if(ha.value<=de.value){err.textContent='La hora de “Hasta” tiene que ser después de “Desde”.';err.hidden=false;return;}
+  if(ha.value<de.value){err.textContent='La segunda hora tiene que ser después de la primera.';err.hidden=false;return;}
+  if(fuera(de.value,ha.value)){err.textContent='El cliente solo puede recibir: '+fx;err.hidden=false;return;}
   const a=horaTxt(de.value), b=horaTxt(ha.value);
-  const t=msj.replace('{desde}',art(a)+a).replace('{hasta}',b).replace('{a_las_hasta}','a '+art(b)+b);
+  const t=llenar(msj,a,b);
   try{navigator.clipboard.writeText(t)}catch(x){}   // WhatsApp Web daña los emojis que llegan por enlace: así se pueden pegar bien
   const tel=new URL(href).searchParams.get('phone');
   window.open('https://api.whatsapp.com/send?phone='+tel+'&text='+encodeURIComponent(t),'_blank','noreferrer'); d.close();
  };
  d.showModal();
 }
-document.querySelectorAll('a[data-msj]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();pedirHora(a.dataset.msj,a.href,a.closest('td').querySelector('b')?.textContent);}));
+document.querySelectorAll('a[data-msj]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();pedirHora(a.dataset.msj,a.href,a.closest('td').querySelector('b')?.textContent,a);}));
 </script>
 <script>
 // si recibe otra persona, tocar el WhatsApp del cliente avisa antes: es fácil escribirle al que no es
@@ -155,7 +170,7 @@ document.querySelectorAll('a[data-recibe]').forEach(a => a.addEventListener('cli
  d.returnValue = ''; d.showModal();
  d.addEventListener('close', () => {
   const r = d.returnValue;
-  if (r === 'si' && href) pedirHora(a.dataset.recibeMsj, href, rec);
+  if (r === 'si' && href) pedirHora(a.dataset.recibeMsj, href, rec, a);
   else if ((r === 'no' && href) || (r === 'si' && !href)) { a._seguir = true; a.click(); }
  }, {once: true});
 }, true));

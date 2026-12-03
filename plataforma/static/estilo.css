@@ -1745,3 +1745,6 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 @media (prefers-reduced-motion:reduce){.nuevo-tag i{animation:none}}
 .hora-rango{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.hora-rango input{width:100%;min-width:0;box-sizing:border-box}
 @media(max-width:420px){.hora-rango{gap:8px}.hora-rango input{padding-left:8px;padding-right:6px}}
+.hora-ped{background:var(--fondo);border-radius:10px;padding:10px 12px;margin-bottom:4px;font-size:13.5px;line-height:1.45}.hora-ped b{font-size:14.5px}
+.hora-vista{margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--verde-tinte);color:var(--verde-osc);font-size:14px;line-height:1.45;font-style:italic}
+.hora-cliente{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:var(--naranja-tinte);color:#9a4a12;font-weight:600;font-size:14px}
