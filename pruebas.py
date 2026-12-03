@@ -328,7 +328,7 @@ def _():
 @prueba("El aviso del despachador dice entre qué horas llega (las pone él) y que le avisen si a esa hora no ha escrito")
 def _():
     t = A.texto_aviso("Oreana", "Ingrid", "1× Comedor", False, "La Urbina", "https://www.google.com/maps?q=10.4877,-66.8043&z=17", "Caracas", hora=True, navidad=True)
-    assert "Tu pedido está programado para hoy entre {desde} y {hasta}" in t and "Si {a_las_hasta} no te he escrito, avísame" in t, t
+    assert "Tu pedido está programado para hoy entre {desde} y {hasta}" in t and "Si por alguna razón {son_las_hasta} y no te he escrito, avísame por aquí y te digo cuánto me falta" in t, t
     assert "Navidad" in t and "Voy a: La Urbina" in t and "Te aviso cuando esté cerca" not in t, t
     t = A.texto_aviso("Marisol", "Ingrid", "1× Rampa", True, hora=True, navidad=False)
     assert "programado para mañana entre {desde} y {hasta}" in t and "Navidad" not in t, t

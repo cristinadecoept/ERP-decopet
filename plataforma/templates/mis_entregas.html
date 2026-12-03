@@ -118,7 +118,7 @@
      <p style="margin:8px 0 0"><button class="btn chico">Avisar a Cristina</button></p></form></details>{% endif %}</td></tr>{% endfor %}</table>
   {% else %}<div class="vacio">No tienes pagos nuevos.</div>{% endif %}</div></div>
 </div>
-<dialog id="dlg-hora" class="dlg"><form method="dialog" onsubmit="return false"><p class="dlg-txt" style="margin-bottom:8px">Hora estimada de entrega</p><p class="hora-cliente" id="hora-cliente" hidden></p><div class="hora-ped"><b id="hora-quien"></b><div id="hora-dir"></div><div id="hora-lleva"></div></div>
+<dialog id="dlg-hora" class="dlg"><form method="dialog" onsubmit="return false"><p class="dlg-txt" style="margin-bottom:8px">¡Por fa! Rellena la hora estimada de entrega</p><p class="hora-cliente" id="hora-cliente" hidden></p><div class="hora-ped"><b id="hora-quien"></b><div id="hora-dir"></div><div id="hora-lleva"></div></div>
  <div class="hora-rango"><div><label>Entre las</label><input type="time" id="hora-desde" step="900"></div><div><label>y las</label><input type="time" id="hora-hasta" step="900"></div></div>
  <p class="hora-vista" id="hora-vista"></p>
  <p id="hora-err" hidden style="margin:10px 0 0;color:#b3321b;font-weight:600;font-size:13.5px"></p>
@@ -131,7 +131,7 @@ function art(t){return t.startsWith('1:')?'la ':'las ';}
 function cancelarHora(){preguntar('¿Seguro que quieres cancelar? No se le va a escribir al cliente.',{si:'Sí, cancelar',no:'No, seguir'}).then(ok=>{if(ok)document.getElementById('dlg-hora').close();});}
 document.getElementById('dlg-hora').addEventListener('cancel',e=>{e.preventDefault();cancelarHora();});
 function llenar(msj,a,b){if(a&&a===b)msj=msj.replace('entre {desde} y {hasta}','a '+art(a)+a);   // la misma hora en las dos: 'a las 7:00 pm'
- return msj.replace('{desde}',a?art(a)+a:'las ___').replace('{hasta}',b||'___').replace('{a_las_hasta}',b?'a '+art(b)+b:'a esa hora');}
+ return msj.replace('{desde}',a?art(a)+a:'las ___').replace('{hasta}',b||'___').replace('{son_las_hasta}',b?(b.startsWith('1:')?'es la ':'son las ')+b:'es esa hora');}
 function pedirHora(msj, href, quien, a){
  const d=document.getElementById('dlg-hora'), de=document.getElementById('hora-desde'), ha=document.getElementById('hora-hasta'), err=document.getElementById('hora-err');
  const pon=(id,t)=>{const e=document.getElementById(id);e.textContent=t||'';e.hidden=!t;};
@@ -141,7 +141,7 @@ function pedirHora(msj, href, quien, a){
  pon('hora-cliente',fx?'⚠️ El cliente solo puede recibir: '+fx:'');
  de.value=fd||''; ha.value=fh||'';
  const fuera=(x,y)=>{if(!a||!a.dataset.fr)return false; if(fd&&fh&&fd===fh)return !(x<=fd&&fd<=y); return (fd&&x<fd)||(fh&&y>fh);};
- const vista=()=>{document.getElementById('hora-vista').textContent='💬 “'+llenar(msj.split('\n')[1],de.value&&horaTxt(de.value),ha.value&&horaTxt(ha.value))+'”';};
+ const vista=()=>{document.getElementById('hora-vista').textContent='💬 “'+llenar(msj.split('\n').find(l=>l.includes('{desde}'))||'',de.value&&horaTxt(de.value),ha.value&&horaTxt(ha.value))+'”';};
  de.oninput=ha.oninput=()=>{vista();err.hidden=true;}; vista();
  document.getElementById('hora-ok').onclick=()=>{
   if(!de.value||!ha.value){err.textContent='Pon las dos horas.';err.hidden=false;return;}
