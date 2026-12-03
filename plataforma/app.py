@@ -3063,6 +3063,9 @@ def operaciones(request: Request, cola: str = "hoy", tipo: str = "", agencia: st
     junto = {t["id"] for o in lista for t in o.get("tambien_cobrar") or []}
     lista = [o for o in lista if o.get("id") not in junto]   # ese pedido ya se cobra en la fila de la entrega: no sale dos veces
     for o in lista: o["wa_msj"] = mensaje_whatsapp_entrega(con, o, hoy)
+    for o in lista:   # la hora que el despachador ya le dio al cliente (Mis entregas)
+        k = f"prep:{o['rid']}" if o.get("es_prepagado") else (f"pack:{o['pack_id']}" if o.get("es_pack") else f"orden:{o['id']}")
+        o["hora_avisada"] = horas_avisadas(con, [(k, max(o["fecha_op"], hoy))]).get(k)   # lo atrasado se lleva hoy
     for o in lista:   # volvió de la calle sin entregar: que se note, para no confundirlo con uno nuevo
         if o.get("id") and o["estado"] == "pendiente":
             h_ = con.execute("SELECT detalle, creado_en FROM historial WHERE orden_id=? AND accion='estado' ORDER BY id DESC LIMIT 1", (o["id"],)).fetchone()
@@ -7409,6 +7412,36 @@ def pedidos_nuevos(con, nombre, items, guardar=True, sin_avisar=()):
     return nuevos, len(nuevos)   # el aviso cuenta lo mismo que tiene la etiqueta
 
 
+def hora_corta(v):
+    """'15:30' → '3:30 pm'."""
+    h, m = (int(x) for x in v.split(":")); return f"{h % 12 or 12}:{m:02d} {'pm' if h >= 12 else 'am'}"
+
+def horas_avisadas(con, pares):
+    """Lo que cada despachador ya le dijo al cliente: {item: {desde, hasta, txt, despachador}} para (item, día)."""
+    out = {}
+    for item, para in pares:
+        r = con.execute("SELECT desde, hasta, despachador FROM horas_avisadas WHERE item=? AND para=?", (item, para)).fetchone()
+        if r: out[item] = dict(desde=r["desde"], hasta=r["hasta"], despachador=r["despachador"],
+                               txt=hora_corta(r["desde"]) if r["desde"] == r["hasta"] else f"{hora_corta(r['desde'])} – {hora_corta(r['hasta'])}")
+    return out
+
+
+@app.post("/mis-entregas/hora")
+def mis_entregas_hora(request: Request, item: str = Form(""), para: str = Form(""), desde: str = Form(""), hasta: str = Form(""), quien: str = Form(""), con=Depends(db)):
+    """El despachador le mandó al cliente la hora estimada: queda anotada para verla al volver (y cambiarla) y para Cristina."""
+    u = quien_es(request); nombre = (u or {}).get("despachador")
+    if not u or u["rol"] == "admin":   # Cristina viendo como él
+        nombre = (quien or request.cookies.get("ver_desp") or "").strip()
+    if rol_de(request) not in ("despachador", "admin") or nombre not in DESPACHADORES: return JSONResponse({"ok": False}, status_code=403)
+    if not re.fullmatch(r"\d{2}:\d{2}", desde or "") or not re.fullmatch(r"\d{2}:\d{2}", hasta or "") or hasta < desde: return JSONResponse({"ok": False}, status_code=400)
+    if item not in {clave_ruta(f) for f in ruta_despachador(con, nombre, para)}: return JSONResponse({"ok": False}, status_code=403)   # solo lo suyo de ese día
+    con.execute("""INSERT INTO horas_avisadas (item, para, desde, hasta, despachador, avisado_en) VALUES (?,?,?,?,?,datetime('now','localtime'))
+                   ON CONFLICT(item, para) DO UPDATE SET desde=excluded.desde, hasta=excluded.hasta, despachador=excluded.despachador, avisado_en=excluded.avisado_en""",
+                (item, para, desde, hasta, nombre))
+    con.commit()
+    return JSONResponse({"ok": True, "txt": horas_avisadas(con, [(item, para)])[item]["txt"]})
+
+
 @app.get("/mis-entregas", response_class=HTMLResponse)
 def mis_entregas(request: Request, con=Depends(db)):
     """La pantalla del despachador: lo que le toca hoy, lo que se le debe y lo que ha entregado.
@@ -7469,7 +7502,8 @@ def mis_entregas(request: Request, con=Depends(db)):
     de_hoy = [x for x in items if not x.startswith("orden:") or x in subido_hoy]
     de_manana = [x for x in items if x not in de_hoy] + [clave_ruta(f) for f in ruta_manana] + [clave_paquete(o) for v in viajes_manana for o in v["paquetes"]]
     nuevos, n_nuevos = pedidos_nuevos(con, nombre, de_hoy, guardar=not viendo, sin_avisar=de_manana)
-    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
+    horas = horas_avisadas(con, [(clave_ruta(f), hoy.isoformat()) for f in ruta]); horas_m = horas_avisadas(con, [(clave_ruta(f), manana) for f in ruta_manana])
+    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, horas=horas, horas_m=horas_m, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
                   ruta_cobrar=sum(f["cobrar"] + sum(t["saldo"] for t in f.get("tambien_cobrar") or []) for f in ruta),
                   hist=hist_todo, pagos=pagos, hoy_iso=hoy.isoformat(), manana_iso=manana, viajes_pend=viajes_pend, tarifas_dil=tarifas_diligencia(con),
                   ganado_mes=round(sum(h["pago"] for h in hist if h["estado"] == "entregada" and (h["fecha"] or "")[:7] == mes), 2),

@@ -1443,6 +1443,34 @@ def _():
         assert "madera rajada" not in c.get("/inventario/casos").text, "el despachador no entra"
         con.close()
 
+@prueba("Mis entregas: la hora que el despachador le dio al cliente queda guardada; al volver sale puesta (y se puede cambiar) y Cristina la ve en Operaciones")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy_ = datetime.date.today().isoformat(); d = A.DESPACHADORES[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Ramona Perez','Ramona','04141112299')").lastrowid
+        o = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion)
+                           VALUES ('#7801',?,'pendiente','pagada',98,0,'delivery',?,?,'La Trinidad')""", (cid, d, hoy_)).lastrowid
+        otro = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion)
+                              VALUES ('#7802',?,'pendiente','pagada',98,0,'delivery','Otro Despachador',?,'Chacao')""", (cid, hoy_)).lastrowid
+        pr = con.execute("SELECT id FROM productos WHERE sku LIKE 'PRO-%' LIMIT 1").fetchone()["id"]
+        for x in (o, otro): con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'El Porche Versión PRO Grande',1,98,98)", (x, pr))
+        con.commit()
+        sesion_de(c, "despachador")
+        h = c.get("/mis-entregas").text
+        assert f'data-item="orden:{o}"' in h and 'data-hora=""' in h and "✓ Le avisaste" in h and 'class="hora-avisada" hidden' in h, "sin hora todavía"
+        r = c.post("/mis-entregas/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "15:00", "hasta": "16:30"})
+        assert r.json() == {"ok": True, "txt": "3:00 pm – 4:30 pm"}, r.text
+        h = c.get("/mis-entregas").text
+        assert 'data-hora="15:00|16:30"' in h and "✓ Le avisaste: <b>3:00 pm – 4:30 pm</b>" in h, "al volver sale lo que le dijo"
+        c.post("/mis-entregas/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "19:00", "hasta": "19:00"})
+        assert "✓ Le avisaste: <b>7:00 pm</b>" in c.get("/mis-entregas").text, "se puede cambiar"
+        assert c.post("/mis-entregas/hora", data={"item": f"orden:{otro}", "para": hoy_, "desde": "15:00", "hasta": "16:00"}).status_code == 403, "solo lo suyo"
+        assert c.post("/mis-entregas/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "17:00", "hasta": "16:00"}).status_code == 400
+        sesion_de(c, "admin")
+        assert f"✓ {d} le dijo: <b>7:00 pm</b>" in c.get("/operaciones").text, "Cristina ve la hora que le dieron al cliente"
+        con.close()
+
 @prueba("Mis entregas: el pedido que se le asigna al despachador después de su última visita sale con 'Nuevo' y arriba 'tienes pedidos nuevos'; lo que ya vio no, y Cristina mirando no lo marca como visto")
 def _():
     with erp_de_prueba() as c:
