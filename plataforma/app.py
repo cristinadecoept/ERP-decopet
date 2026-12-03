@@ -465,12 +465,19 @@ def link_ubicacion(maps, direccion=None, ciudad=None):
     return ""   # nunca un mapa armado con la dirección escrita: Maps puede ubicarla mal (Cristina, 6 oct)
 
 
-def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None):
+HORA_DESDE, HORA_HASTA, HORA_A_LAS = "{desde}", "{hasta}", "{a_las_hasta}"   # las llena el despachador al tocar WhatsApp (mis_entregas.html)
+
+def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None, hora=False, navidad=None):
     """El aviso que el despachador le manda al cliente antes de llevarle el pedido (Cristina, 6 oct: con 💚🐶👋🏻👀🙌🏻; en Decopet
-    el corazón siempre es verde, nunca rojo). Lleva a dónde va y el link del mapa, y le pide confirmar que es su dirección."""
+    el corazón siempre es verde, nunca rojo). Lleva a dónde va y el link del mapa, y le pide confirmar que es su dirección.
+    Con hora: el despachador pone entre qué horas llega, siempre un rango, para que el cliente se organice; y si a la
+    última hora no le ha escrito, que le avise (Cristina, 4 dic: en Navidad están full y hay mucho tráfico)."""
     que = re.sub(r"[⟪⟫]", "", str(lleva or "")).strip()
-    lin = [f"¡Hola{' ' + cliente if cliente else ''}! 👋🏻 Soy {despachador} de Decopet 💚",
-           (f"Mañana te llevo tu pedido: {que} 🐶" if manana else f"Estoy por llevarte tu pedido: {que} 🐶")]
+    lin = [f"¡Hola{' ' + cliente if cliente else ''}! 👋🏻 Soy {despachador} de Decopet 💚"]
+    if hora:
+        lin.append(f"Tu pedido está programado para {'mañana' if manana else 'hoy'} entre {HORA_DESDE} y {HORA_HASTA} 🐶")
+    else:
+        lin.append(f"Mañana te llevo tu pedido: {que} 🐶" if manana else f"Estoy por llevarte tu pedido: {que} 🐶")
     link = link_ubicacion(maps, direccion, ciudad)
     if link:   # ubicación guardada de verdad (la que mandó el cliente)
         lin.append(f"Voy a: {direccion}" if direccion else "Voy a esta ubicación:")
@@ -481,7 +488,12 @@ def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=
         lin.append("¿Me confirmas que es tu dirección y me mandas tu ubicación por aquí? 📍🙏🏻")
     else:
         lin.append("¿Me pasas tu dirección y tu ubicación por aquí? 📍")
-    lin.append("Te aviso cuando esté en camino 🙌🏻" if manana else "Te aviso cuando esté cerca 👀")
+    if hora:
+        if navidad is None: navidad = datetime.date.today().month == 12
+        lin.append(("Como es Navidad estamos full y el tráfico está fuerte 🎄 " if navidad else "") +
+                   f"Si {HORA_A_LAS} no te he escrito, avísame por aquí y te digo por dónde voy 🙌🏻")
+    else:
+        lin.append("Te aviso cuando esté en camino 🙌🏻" if manana else "Te aviso cuando esté cerca 👀")
     return "\n".join(lin)
 
 
