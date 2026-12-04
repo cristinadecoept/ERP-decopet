@@ -475,7 +475,9 @@ def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=
     que = re.sub(r"[⟪⟫]", "", str(lleva or "")).strip()
     lin = [f"¡Hola{' ' + cliente if cliente else ''}! 👋🏻 Soy {despachador} de Decopet 💚"]
     if hora:
-        lin += ["", f"Tu pedido está programado para {'mañana' if manana else 'hoy'} entre {HORA_DESDE} y {HORA_HASTA} 🐶", ""]   # con aire entre párrafos (Cristina, 4 dic)
+        cuando = f"programado para {'mañana' if manana else 'hoy'} entre {HORA_DESDE} y {HORA_HASTA}"
+        # con aire entre párrafos (Cristina, 4 dic) y diciendo qué le llega (Cristina, 5 dic: faltaba el producto)
+        lin += ["", *([f"*Tu pedido: {que}* 🐶", f"Está {cuando}"] if que else [f"Tu pedido está {cuando} 🐶"]), ""]
     else:
         lin.append(f"Mañana te llevo tu pedido: {que} 🐶" if manana else f"Estoy por llevarte tu pedido: {que} 🐶")
     link = link_ubicacion(maps, direccion, ciudad)
