@@ -104,6 +104,7 @@ def cifra(v):
     except ValueError: return 0.0
 
 
+ORIGEN_AIRTABLE = 2   # origen_excel de los pedidos que vinieron de Airtable (importar_pedidos.py)
 PEDIDO_VIEJO = 3   # origen_excel de una orden vieja que Cristina carga a mano: la venta ya está en el Excel y la plata ya entró
 
 
@@ -5975,6 +5976,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
     (Cristina, 3 oct 2026); desde el día siguiente, si no se contactó, pasa a 'atrasado' (se ve en Seguimientos, no en Inicio).
     Entran también los clientes viejos de Airtable (ficha PRO o Básico, sin el porche como pedido, o solo en el Registro
     de ventas) y nadie sale de la lista por llevar mucho sin comprar: se deja de escribirle solo si se marca 'Ya no lo usa'.
+    Salvo los de Airtable que nunca compraron repuesto (ni en las órdenes ni en el Registro de ventas): esos no salen.
     Los que ya estaban vencidos antes de INTEGRAR_DESDE no entran de golpe: cada día se suman VIEJOS_POR_DIA a 'Hoy',
     primero los que compraron hace menos y más veces. El que no se contactó el día que le tocaba sigue en 'Hoy' los días
     siguientes con la marca 'Atrasado' (Cristina, 29 oct 2026: antes pasaba a la pestaña Atrasados y se perdía de vista)."""
@@ -5988,10 +5990,18 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
         r = hechos.get(clave); return (r is None) or (r["posponer_hasta"] and r["posponer_hasta"] <= h)
     # tenía perros y fallecieron todos: no se le ofrece repuesto ni porche (vuelve solo si se le anota un perro nuevo)
     sin_perro = {r[0] for r in con.execute("SELECT cliente_id FROM mascotas GROUP BY cliente_id HAVING SUM(fallecida IS NULL)=0")}
+    # quien compró un repuesto o un pack según el Registro de ventas (por el nombre escrito)
+    # (en minúsculas con Python: el lower de SQLite no baja las tildes y 'JOSÉ' no cruzaría con 'José')
+    con_repuesto_reg = {(r[0] or "").strip().lower() for r in con.execute("SELECT DISTINCT cliente FROM registro_ventas WHERE lower(producto) LIKE '%repuesto%'")}
+    def airtable_sin_repuesto(nombre):
+        """Cliente de Airtable que nunca compró repuesto: no se le hace seguimiento (Cristina, 5 dic 2026: no hace falta
+        escribirle a quien compró el porche hace 200 días y nunca pidió repuesto; sí a los que compraban y a los nuevos)."""
+        return (nombre or "").strip().lower() not in con_repuesto_reg
     for m in con.execute("""SELECT c.id, c.nombre, c.telefono, c.porche_tamano ficha_tamano,
         MAX(CASE WHEN p.sku LIKE 'PRO-%' THEN COALESCE(o.fecha_entrega, substr(o.creado_en,1,10)) END) porche,
         MAX(CASE WHEN p.sku='PRO-G' THEN 'Grande' WHEN p.sku='PRO-M' THEN 'Mediano' END) tamano,
-        MAX(CASE WHEN p.categoria='repuesto' THEN COALESCE(o.fecha_entrega, substr(o.creado_en,1,10)) END) ult_rep
+        MAX(CASE WHEN p.categoria='repuesto' THEN COALESCE(o.fecha_entrega, substr(o.creado_en,1,10)) END) ult_rep,
+        MIN(CASE WHEN p.sku LIKE 'PRO-%' THEN o.origen_excel END) porche_origen
         FROM clientes c JOIN ordenes o ON o.cliente_id=c.id AND o.estado!='cancelada' JOIN orden_lineas l ON l.orden_id=o.id JOIN productos p ON p.id=l.producto_id
         GROUP BY c.id HAVING porche IS NOT NULL OR (c.porche_version='PRO' AND ult_rep IS NOT NULL)"""):
         # ficha PRO de Airtable sin el porche como pedido: se cuenta desde su último repuesto
@@ -6016,6 +6026,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
         ref = max(fechas_ref); dias = (hoy - datetime.date.fromisoformat(ref[:10])).days
         if dias < intervalo: continue
         primero = ult is None or (m["porche"] is not None and ult < m["porche"])
+        if ult is None and m["porche_origen"] == ORIGEN_AIRTABLE and airtable_sin_repuesto(m["nombre"]): continue
         clave = f"seg:{m['id']}:{ref[:10]}"
         if not vivo(clave): continue
         prepag = con.execute("SELECT COUNT(*) FROM repuestos_prepagados WHERE cliente_id=? AND entregado_en IS NULL", (m["id"],)).fetchone()[0]
@@ -6034,7 +6045,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
     for c_ in con.execute("""SELECT c.id, c.nombre, c.telefono, c.porche_tamano FROM clientes c
         WHERE c.porche_version='PRO' AND NOT EXISTS (SELECT 1 FROM ordenes o WHERE o.cliente_id=c.id AND o.estado!='cancelada')"""):
         ult, n = registro.get((c_["nombre"] or "").strip().lower(), (None, 0))
-        if c_["id"] in sin_perro or not ult: continue
+        if c_["id"] in sin_perro or not ult or airtable_sin_repuesto(c_["nombre"]): continue
         r = dict(c_, ult=ult, n=n)
         dias = (hoy - datetime.date.fromisoformat(r["ult"])).days
         if dias < CICLO_REPUESTO: continue

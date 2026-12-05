@@ -2894,6 +2894,31 @@ def _():
         con.close()
 
 
+@prueba("Seguimientos: los de Airtable que nunca compraron repuesto no salen; los que sí compraron (aunque sea en el Registro) y los nuevos del ERP sí")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hace = (datetime.date.today() - datetime.timedelta(days=190)).isoformat()
+        pro = con.execute("SELECT id, nombre FROM productos WHERE sku='PRO-G'").fetchone()
+        ids = {}
+        for n, (nombre, origen) in enumerate([("Airtable Sin Repuesto", 2), ("Airtable Con Muñoz", 2), ("Nuevo Del Erp", 0)]):
+            cid = ids[nombre] = con.execute("INSERT INTO clientes (nombre,nombre_pila,porche_version) VALUES (?,?,'PRO')", (nombre, nombre.split()[0])).lastrowid
+            oid = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,fecha_entrega) VALUES (?,?,'entregada','pagada',120,?,?)",
+                              (f"#AT{n}", cid, origen, hace)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,costo,total) VALUES (?,?,?,1,120,0,120)", (oid, pro["id"], pro["nombre"]))
+        con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio) VALUES (?,'AIRTABLE CON MUÑOZ ','REPUESTO L',24)", (hace,))
+        solo_reg = con.execute("INSERT INTO clientes (nombre,nombre_pila,porche_version) VALUES ('Solo Registro Porche','Solo','PRO')").lastrowid
+        con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio) VALUES (?,'Solo Registro Porche','PORCHE PRO G',120)", (hace,))
+        con.commit()
+        antes = A.VIEJOS_POR_DIA; A.VIEJOS_POR_DIA = 50   # que entren todos los viejos de una vez
+        try: salen = {s_["cliente_id"] for s_ in A.seguimientos_pendientes(con)}
+        finally: A.VIEJOS_POR_DIA = antes
+        assert ids["Airtable Sin Repuesto"] not in salen and solo_reg not in salen, "Airtable sin repuesto: no se le escribe"
+        assert ids["Airtable Con Muñoz"] in salen, "compró repuesto según el Registro de ventas: sí sale"
+        assert ids["Nuevo Del Erp"] in salen, "cliente nuevo del ERP: sí sale aunque no haya comprado repuesto"
+        con.close()
+
+
 def _seguimientos_viejos():
     """Una base con clientes de Airtable: Alesia (repuesto hace 71 días), uno de hace 300, un Básico, uno solo en el
     Registro de ventas, uno sin porche y uno normal del ERP (porche hace 21 días: le toca hoy)."""
