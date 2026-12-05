@@ -546,6 +546,21 @@ def wa_aviso(tel, cliente, despachador, lleva, manana=False, direccion=None, map
 
 
 tpl.env.filters.update(usd=usd_html, fecha=fmt_fecha, hace=hace, dia=fmt_dia, wa=wa)
+_MINUSCULAS = {"de", "del", "y", "e", "en", "con", "a", "al", "por"}   # los artículos van con mayúscula: La Trinidad, El Parque
+
+def sin_gritar(t):
+    """Una dirección escrita toda en MAYÚSCULAS se muestra en letra normal ('ZONA INDUSTRIAL LA TRINIDAD, CALLE SANTA ANA'
+    → 'Zona Industrial La Trinidad, Calle Santa Ana'). Lo guardado no cambia. Lo que tiene números (UD-4, 5B) queda igual."""
+    t = str(t or ""); letras = [c for c in t if c.isalpha()]
+    if len(letras) < 6 or sum(c.isupper() for c in letras) < 0.8 * len(letras): return t
+    def palabra(m):
+        w = m.group(0)
+        if any(c.isdigit() for c in w): return w
+        lw = w.lower()
+        return lw if (lw in _MINUSCULAS and m.start() > 0) else lw[:1].upper() + lw[1:]
+    return re.sub(r"[^\s,;.()/]+", palabra, t)
+
+tpl.env.filters["sin_gritar"] = sin_gritar
 tpl.env.globals["wa_aviso"] = wa_aviso
 tpl.env.globals["texto_aviso"] = texto_aviso
 tpl.env.globals["franja_rango"] = franja_rango
