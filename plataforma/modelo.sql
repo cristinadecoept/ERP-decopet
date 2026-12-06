@@ -332,3 +332,8 @@ CREATE TABLE IF NOT EXISTS intentos (
 CREATE TABLE IF NOT EXISTS accesos_registro (
   id INTEGER PRIMARY KEY, cuando TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   quien_id INTEGER, persona_id INTEGER NOT NULL, que TEXT NOT NULL);
+-- ---------- QUÉ YA VIO CADA DESPACHADOR en Mis entregas: lo que no está aquí le sale como 'Nuevo' (Cristina, 2 dic)
+CREATE TABLE IF NOT EXISTS vistos_despachador (despachador TEXT NOT NULL, item TEXT NOT NULL, visto_en TEXT NOT NULL, nuevo INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (despachador, item));
+-- la hora que el despachador le dio al cliente por WhatsApp (Mis entregas, 4 dic): se ve de nuevo al volver y en Operaciones
+CREATE TABLE IF NOT EXISTS horas_avisadas (item TEXT NOT NULL, para TEXT NOT NULL, desde TEXT NOT NULL, hasta TEXT NOT NULL,
+  despachador TEXT, avisado_en TEXT NOT NULL, PRIMARY KEY (item, para));

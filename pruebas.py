@@ -325,6 +325,27 @@ def _():
     t = A.texto_aviso("Pedro", "Ingrid", "1× Rampa", True)
     assert "¿Me pasas tu dirección y tu ubicación" in t and "Mañana te llevo" in t, t
 
+@prueba("El aviso del despachador dice entre qué horas llega (las pone él) y que le avisen si a esa hora no ha escrito")
+def _():
+    t = A.texto_aviso("Oreana", "Ingrid", "1× Comedor", False, "La Urbina", "https://www.google.com/maps?q=10.4877,-66.8043&z=17", "Caracas", hora=True, navidad=True)
+    assert "Está programado para hoy entre {desde} y {hasta}" in t and "Si por alguna razón {son_las_hasta} y no te he escrito, avísame por aquí y te digo cuánto me falta" in t, t
+    assert "Navidad" in t and "Voy a: La Urbina" in t and "Te aviso cuando esté cerca" not in t, t
+    assert "*Tu pedido: 1× Comedor* 🐶" in t, "el cliente ve qué le llega"
+    t = A.texto_aviso("Marisol", "Ingrid", "1× Rampa", True, hora=True, navidad=False)
+    assert "*Tu pedido: 1× Rampa*" in t, t
+    assert "programado para mañana entre {desde} y {hasta}" in t and "Navidad" not in t, t
+    h = open(BASE / "templates" / "mis_entregas.html", encoding="utf-8").read()
+    assert 'id="dlg-hora"' in h and h.count("hora=True") == h.count("texto_aviso("), "en Mis entregas todo WhatsApp al cliente pide las horas"
+
+@prueba("La hora que pidió el cliente (Horario / franja) se entiende para que el despachador no le dé otra")
+def _():
+    casos = {"7 pm": "19:00|19:00", "130pm": "13:30|13:30", "Antes de la 1pm": "|13:00", "630 a 730pm": "18:30|19:30", "1 a 3pm": "13:00|15:00",
+             "Entre 11 a 3pm": "11:00|15:00", "Despues de las 2pm": "14:00|", " Entre 3 a 430pm": "15:00|16:30", "10 am - 1 pm": "10:00|13:00",
+             "11:30 am": "11:30|11:30", "": "", "cuando pueda": ""}
+    for t, r in casos.items(): assert A.franja_rango(t) == r, (t, A.franja_rango(t), r)
+    h = open(BASE / "templates" / "mis_entregas.html", encoding="utf-8").read()
+    assert h.count("data-fr=") == h.count("data-msj="), "toda la ventanita sabe la hora del cliente"
+
 @prueba("La ubicación guardada en la dirección habitual del cliente se usa en su pedido, solo si va a esa misma dirección")
 def _():
     con = base_limpia()
@@ -1424,6 +1445,95 @@ def _():
         assert "madera rajada" not in c.get("/inventario/casos").text, "el despachador no entra"
         con.close()
 
+@prueba("Mis entregas: la hora que el despachador le dio al cliente queda guardada; al volver sale puesta (y se puede cambiar) y Cristina la ve en Operaciones")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy_ = datetime.date.today().isoformat(); d = A.DESPACHADORES[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Ramona Perez','Ramona','04141112299')").lastrowid
+        o = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion)
+                           VALUES ('#7801',?,'pendiente','pagada',98,0,'delivery',?,?,'La Trinidad')""", (cid, d, hoy_)).lastrowid
+        otro = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion)
+                              VALUES ('#7802',?,'pendiente','pagada',98,0,'delivery','Otro Despachador',?,'Chacao')""", (cid, hoy_)).lastrowid
+        pr = con.execute("SELECT id FROM productos WHERE sku LIKE 'PRO-%' LIMIT 1").fetchone()["id"]
+        for x in (o, otro): con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'El Porche Versión PRO Grande',1,98,98)", (x, pr))
+        con.commit()
+        sesion_de(c, "despachador")
+        h = c.get("/mis-entregas").text
+        assert f'data-item="orden:{o}"' in h and 'data-hora=""' in h and "✓ Le avisaste" in h and 'class="hora-avisada" hidden' in h, "sin hora todavía"
+        r = c.post("/mis-entregas/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "15:00", "hasta": "16:30"})
+        assert r.json() == {"ok": True, "txt": "3:00 pm – 4:30 pm"}, r.text
+        h = c.get("/mis-entregas").text
+        assert 'data-hora="15:00|16:30"' in h and "✓ Le avisaste: <b>3:00 pm – 4:30 pm</b>" in h, "al volver sale lo que le dijo"
+        c.post("/mis-entregas/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "19:00", "hasta": "19:00"})
+        assert "✓ Le avisaste: <b>7:00 pm</b>" in c.get("/mis-entregas").text, "se puede cambiar"
+        assert c.post("/mis-entregas/hora", data={"item": f"orden:{otro}", "para": hoy_, "desde": "15:00", "hasta": "16:00"}).status_code == 403, "solo lo suyo"
+        assert c.post("/mis-entregas/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "17:00", "hasta": "16:00"}).status_code == 400
+        sesion_de(c, "admin")
+        assert f"✓ {d} le dijo: <b>7:00 pm</b>" in c.get("/operaciones").text, "Cristina ve la hora que le dieron al cliente"
+        con.close()
+
+@prueba("Mis entregas: el pedido que se le asigna al despachador después de su última visita sale con 'Nuevo' y arriba 'tienes pedidos nuevos'; lo que ya vio no, y Cristina mirando no lo marca como visto")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy_ = datetime.date.today().isoformat(); d = A.DESPACHADORES[0]
+        pr = con.execute("SELECT id FROM productos WHERE sku LIKE 'PRO-%' LIMIT 1").fetchone()["id"]
+        def pedido(num, nombre):
+            cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES (?,?,'04141112299')", (nombre, nombre.split()[0])).lastrowid
+            o = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion)
+                               VALUES (?,?,'pendiente','pagada',98,0,'delivery',?,?,'La Trinidad')""", (num, cid, d, hoy_)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'El Porche Versión PRO Grande',1,98,98)", (o, pr))
+            con.commit(); return o
+        pedido("#7701", "Ramona Vieja")
+        sesion_de(c, "despachador")
+        h = c.get("/mis-entregas").text
+        assert "Ramona" in h and "nuevo-tag" not in h and "aviso-nuevos" not in h, "la primera vez no se marca lo que ya tenía"
+        pedido("#7702", "Sofia Nueva")
+        sesion_de(c, "admin"); c.cookies.set("ver_desp", d)
+        assert "aviso-nuevos" in c.get("/mis-entregas").text, "Cristina ve cómo le va a salir"
+        sesion_de(c, "despachador")
+        h = c.get("/mis-entregas").text
+        assert "tienes 1 pedido nuevo" in h, re.findall(r"tienes[^<]{0,40}", h)
+        fila = h[h.index("<b>Sofia"):][:200]; assert "Nuevo" in fila, fila
+        fila = h[h.index("<b>Ramona"):][:200]; assert "Nuevo" not in fila, fila
+        h = c.get("/mis-entregas").text
+        assert "tienes 1 pedido nuevo" in h and "Nuevo" in h[h.index("<b>Sofia"):][:200], "si recarga, la etiqueta y el aviso siguen un rato (cuentan lo mismo)"
+        # lo de mañana no se avisa hoy (Cristina, 3 dic): ni etiqueta ni aviso, y queda como visto
+        manana_ = (datetime.date.today() + datetime.timedelta(days=1)).isoformat()
+        om = pedido("#7703", "Teresa Manana"); con.execute("UPDATE ordenes SET fecha_prometida=? WHERE id=?", (manana_, om)); con.commit()
+        h = c.get("/mis-entregas").text
+        assert "Teresa" in h and "Nuevo" not in h[h.index("<b>Teresa"):][:200] and "tienes 1 pedido nuevo" in h, re.findall(r"tienes[^<]{0,40}", h)
+        assert con.execute("SELECT nuevo FROM vistos_despachador WHERE item=?", (f"orden:{om}",)).fetchone()[0] == 0
+        # aunque no haya abierto el portal ayer: lo que se cargó ayer para hoy no le sale como nuevo hoy
+        ayer = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida,direccion,creado_en) "
+                           "SELECT '#7704',cliente_id,'pendiente','pagada',98,0,'delivery',despachador,fecha_prometida,direccion,datetime('now','localtime','-1 day') FROM ordenes WHERE id=?", (om,)).lastrowid
+        con.execute("UPDATE ordenes SET fecha_prometida=? WHERE id=?", (hoy_, ayer))
+        con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) SELECT ?,producto_id,nombre,cantidad,precio,total FROM orden_lineas WHERE orden_id=?", (ayer, om)); con.commit()
+        h = c.get("/mis-entregas").text
+        assert "tienes 1 pedido nuevo" in h, re.findall(r"tienes[^<]{0,40}", h)
+        assert con.execute("SELECT nuevo FROM vistos_despachador WHERE item=?", (f"orden:{ayer}",)).fetchone()[0] == 0, "cargado ayer: no es nuevo"
+        con.execute("UPDATE vistos_despachador SET visto_en='2020-01-01 00:00:00'"); con.commit()
+        h = c.get("/mis-entregas").text
+        assert "nuevo-tag" not in h and "aviso-nuevos" not in h, "después se quita"
+        con.close()
+
+@prueba("Migración 029: lo que el despachador ya tenía antes de publicar 'Nuevo' queda como visto; lo montado después (Monica, #9430) o pasado después a delivery (Adrian, #9428) le sale como nuevo")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        d = A.DESPACHADORES[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Monica Migra','Monica')").lastrowid
+        viejo = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,total,origen_excel,tipo_entrega,despachador,creado_en) VALUES ('#9424',?,'pendiente',98,0,'delivery',?,'2026-12-02 08:31:39')", (cid, d)).lastrowid
+        nuevo = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,total,origen_excel,tipo_entrega,despachador,creado_en) VALUES ('#9430',?,'pendiente',24,0,'delivery',?,'2026-12-02 12:01:38')", (cid, d)).lastrowid
+        cambiado = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,total,origen_excel,tipo_entrega,despachador,creado_en) VALUES ('#9428',?,'pendiente',74.6,0,'delivery',?,'2026-12-02 11:16:23')", (cid, d)).lastrowid
+        con.execute("INSERT INTO historial (orden_id,accion,detalle,creado_en) VALUES (?,'entrega','tipo_entrega: pickup → delivery','2026-12-02 11:54:42')", (cambiado,))
+        con.execute("DELETE FROM vistos_despachador")
+        con.executescript((A.MIGRACIONES / "029_lo_que_ya_tenian_los_despachadores.sql").read_text(encoding="utf-8"))
+        nuevos, n = A.pedidos_nuevos(con, d, [f"orden:{viejo}", f"orden:{nuevo}", f"orden:{cambiado}"], guardar=False)
+        assert nuevos == {f"orden:{nuevo}", f"orden:{cambiado}"} and n == 2, (nuevos, n)
+        con.close()
+
 @prueba("Inventario: el taller avisa que algo se está agotando; a Cristina le llega en Inicio una sola vez hasta que lo resuelva")
 def _():
     with erp_de_prueba() as c:
@@ -1726,6 +1836,23 @@ def _():
         filas = {f["producto"]: f for f in A._entradas_de(con, oid)}
         assert filas["Pack 3 Repuestos Mediano"]["forma"] == "Binance USDT", filas["Pack 3 Repuestos Mediano"]["forma"]
         assert filas["Delivery"]["forma"] == "Pago Móvil VES" and filas["Delivery"]["linea"] == 21, filas["Delivery"]
+        con.close()
+
+@prueba("Registro de ventas: en un pedido con Cashea y delivery agregado aparte, el delivery sale con su monto exacto ($5, no $5.76) y el recargo queda en el producto")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono) VALUES (55,'Milena Cashea','Milena','04141112237')")
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,iva,delivery,total,tipo_entrega,canal,creado_en)
+                             VALUES ('#81',55,'pendiente','pagada',90,13.6,5,103.6,'delivery','cashea','2026-12-01 11:39:40')""").lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total) VALUES (?,'Rampa Para Perros Mini',1,85,85)", (oid,))
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total,extra_en) VALUES (?,'Delivery',1,5,5,'2026-12-01')", (oid,))
+        for forma, monto, fecha in (("BNC Cashea", 98.6, "2026-12-01 11:39"), ("Pago Móvil VES", 5, "2026-12-01")):
+            con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (?,?,?,?,'USD',?,'confirmado')", (oid, forma, monto, monto, fecha))
+        con.commit()
+        filas = {f["producto"]: f for f in A._entradas_de(con, oid)}
+        assert filas["Delivery"]["linea"] == 5 and filas["Delivery"]["precio"] == 5 and filas["Delivery"]["forma"] == "Pago Móvil VES", filas["Delivery"]
+        assert filas["Rampa Para Perros Mini"]["linea"] == 98.6 and filas["Rampa Para Perros Mini"]["forma"] == "BNC Cashea", filas["Rampa Para Perros Mini"]
         con.close()
 
 @prueba("Subir ubicación: sirve el link sin https:// o con texto alrededor; la dirección escrita no se guarda y se avisa")
@@ -2265,6 +2392,31 @@ def _():
         con.close()
 
 
+@prueba("Viajes a la agencia: si un pedido se pasa a delivery o pick-up, sale del viaje (ya no sale en la pantalla del despachador); si el viaje queda vacío, se quita")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today().isoformat()
+        ofi = list(A.oficinas_agencia(con).get("Tealca") or {"": 0})[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Cambio Viaje','Cambio')").lastrowid; con.commit()
+        pr = con.execute("SELECT id FROM productos WHERE COALESCE(tipo,'producto')='producto' LIMIT 1").fetchone()[0]
+        def orden(n):
+            oid = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia) VALUES (?,?,'pendiente','pagada',60,0,'nacional','Tealca')", (n, cid)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,cantidad,precio) VALUES (?,?,1,60)", (oid, pr)); con.commit(); return oid
+        sesion_de(c, "admin")
+        a, b = orden("#CV1"), orden("#CV2")
+        c.post("/viajes/crear", data={"despachador": "Pepa Cambio", "agencia": "Tealca", "oficina": ofi, "monto": "10", "fecha": hoy, "orden_id": [str(a), str(b)], "volver": "/operaciones"})
+        vid = con.execute("SELECT viaje_id FROM ordenes WHERE id=?", (a,)).fetchone()[0]
+        assert vid and con.execute("SELECT pedidos FROM viajes_agencia WHERE id=?", (vid,)).fetchone()[0] == 2
+        c.post(f"/ordenes/{a}/entrega", data={"tipo_entrega": "delivery", "despachador": "Pepa Cambio", "fecha_prometida": hoy}, follow_redirects=False)
+        assert con.execute("SELECT viaje_id FROM ordenes WHERE id=?", (a,)).fetchone()[0] is None, "pasó a delivery: ya no va a la agencia"
+        assert con.execute("SELECT pedidos FROM viajes_agencia WHERE id=?", (vid,)).fetchone()[0] == 1
+        assert [p_["numero"] for v in A.viajes_por_llevar(con, "Pepa Cambio") for p_ in v["paquetes"]] == ["#CV2"]
+        c.post(f"/ordenes/{b}/entrega", data={"tipo_entrega": "pickup", "fecha_prometida": hoy}, follow_redirects=False)
+        assert con.execute("SELECT COUNT(*) FROM viajes_agencia WHERE id=?", (vid,)).fetchone()[0] == 0, "quedó vacío: el viaje se quita"
+        con.close()
+
+
 @prueba("Viajes a la agencia: lo que se asigna al mismo despachador y la misma oficina entra al viaje que ya está por llevar (una sola ida); los separados de antes se juntan")
 def _():
     with erp_de_prueba() as c:
@@ -2413,6 +2565,25 @@ def _():
         sesion_de(c, "taller"); con.execute("UPDATE ordenes SET estado='pendiente' WHERE id=?", (oid,)); con.commit()
         c.post(f"/ordenes/{oid}/fecha", data={"fecha": hoy}, follow_redirects=False)
         assert con.execute("SELECT fecha_prometida FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == manana, "el taller no reprograma"
+        con.close()
+
+@prueba("Operaciones: sin zona la dirección escrita sale chica como debajo de una zona; la escrita en MAYÚSCULAS se ve en letra normal")
+def _():
+    assert A.sin_gritar("ZONA INDUSTRIAL LA TRINIDAD, CALLE SANTA ANA") == "Zona Industrial La Trinidad, Calle Santa Ana"
+    assert A.sin_gritar("URB. COLINAS DE BELLO MONTE, UD-4") == "Urb. Colinas de Bello Monte, UD-4"
+    assert A.sin_gritar("Residencias Country, Avenida Los Cortijos") == "Residencias Country, Avenida Los Cortijos", "lo bien escrito no se toca"
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today().isoformat()
+        p = con.execute("SELECT id, nombre, precio, costo FROM productos WHERE tipo='producto' AND categoria NOT IN ('opcion','kit') LIMIT 1").fetchone()
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Sin Zona Prueba','Sin')").lastrowid
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,fecha_prometida,despachador,direccion,ciudad)
+                             VALUES ('#SZ1',?,'pendiente','pagada',24,0,'delivery',?,'Juan','ZONA INDUSTRIAL LA TRINIDAD, CALLE SANTA ANA','Caracas')""", (cid, hoy)).lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,costo,total) VALUES (?,?,?,1,?,?,?)", (oid, p["id"], p["nombre"], p["precio"], p["costo"], p["precio"]))
+        con.commit()
+        sesion_de(c, "admin"); h = c.get("/operaciones").text
+        assert '<div class="mini op-dir" title="ZONA INDUSTRIAL LA TRINIDAD, CALLE SANTA ANA">Zona Industrial La Trinidad, Calle Santa Ana</div>' in h
+        assert 'class="op-dir-t"' not in h, "ya no sale en negrita grande"
         con.close()
 
 @prueba("Cash flow: el detalle de una caja flota sobre la pantalla (no cambia el panel, que al deslizarse lo cerraba)")
@@ -2742,6 +2913,31 @@ def _():
         con.close()
 
 
+@prueba("Seguimientos: los de Airtable que nunca compraron repuesto no salen; los que sí compraron (aunque sea en el Registro) y los nuevos del ERP sí")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hace = (datetime.date.today() - datetime.timedelta(days=190)).isoformat()
+        pro = con.execute("SELECT id, nombre FROM productos WHERE sku='PRO-G'").fetchone()
+        ids = {}
+        for n, (nombre, origen) in enumerate([("Airtable Sin Repuesto", 2), ("Airtable Con Muñoz", 2), ("Nuevo Del Erp", 0)]):
+            cid = ids[nombre] = con.execute("INSERT INTO clientes (nombre,nombre_pila,porche_version) VALUES (?,?,'PRO')", (nombre, nombre.split()[0])).lastrowid
+            oid = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,fecha_entrega) VALUES (?,?,'entregada','pagada',120,?,?)",
+                              (f"#AT{n}", cid, origen, hace)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,costo,total) VALUES (?,?,?,1,120,0,120)", (oid, pro["id"], pro["nombre"]))
+        con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio) VALUES (?,'AIRTABLE CON MUÑOZ ','REPUESTO L',24)", (hace,))
+        solo_reg = con.execute("INSERT INTO clientes (nombre,nombre_pila,porche_version) VALUES ('Solo Registro Porche','Solo','PRO')").lastrowid
+        con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio) VALUES (?,'Solo Registro Porche','PORCHE PRO G',120)", (hace,))
+        con.commit()
+        antes = A.VIEJOS_POR_DIA; A.VIEJOS_POR_DIA = 50   # que entren todos los viejos de una vez
+        try: salen = {s_["cliente_id"] for s_ in A.seguimientos_pendientes(con)}
+        finally: A.VIEJOS_POR_DIA = antes
+        assert ids["Airtable Sin Repuesto"] not in salen and solo_reg not in salen, "Airtable sin repuesto: no se le escribe"
+        assert ids["Airtable Con Muñoz"] in salen, "compró repuesto según el Registro de ventas: sí sale"
+        assert ids["Nuevo Del Erp"] in salen, "cliente nuevo del ERP: sí sale aunque no haya comprado repuesto"
+        con.close()
+
+
 def _seguimientos_viejos():
     """Una base con clientes de Airtable: Alesia (repuesto hace 71 días), uno de hace 300, un Básico, uno solo en el
     Registro de ventas, uno sin porche y uno normal del ERP (porche hace 21 días: le toca hoy)."""
@@ -2809,6 +3005,19 @@ def _():
         assert segs[ids["registro"]]["fase"] == "hoy" and segs[ids["vieja"]]["fase"] == "hoy", "hoy entran los 2 siguientes"
     finally:
         A.VIEJOS_POR_DIA, A.INTEGRAR_DESDE = antes
+
+@prueba("Seguimientos: en la fila de clientes viejos manda la última compra real; si el Registro de ventas tiene una más reciente que el ERP, entra antes")
+def _():
+    antes = _con_ajustes(1)
+    try:
+        con, ids = _seguimientos_viejos()
+        hace30 = (datetime.date.today() - datetime.timedelta(days=30)).isoformat()
+        con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio,cantidad) VALUES (?,'Vieja Prueba','DELIVERY',0,0)", (hace30,)); con.commit()
+        viejos_hoy = [s_["cliente_id"] for s_ in A.seguimientos_pendientes(con) if s_.get("fase") == "hoy" and s_["cliente_id"] != ids["normal"]]
+        assert viejos_hoy == [ids["vieja"]], f"en el ERP lleva 300 días, pero en el Registro recibió hace 30: entra primero ({viejos_hoy})"
+    finally:
+        A.VIEJOS_POR_DIA, A.INTEGRAR_DESDE = antes
+
 
 @prueba("Crear orden: la casilla 'Registrar en Cash flow' solo la tiene Cristina; anota cada pago en su caja con la fecha de pago, y el efectivo no entra")
 def _():
@@ -3620,7 +3829,7 @@ def _():
         con.close()
 
 
-@prueba("Operaciones: el cobro del delivery anotado como línea del pedido no sale en Productos; solo lo que se lleva")
+@prueba("Operaciones y Órdenes: el cobro del delivery anotado como línea del pedido no sale en Productos; solo lo que se lleva")
 def _():
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB)
@@ -3634,6 +3843,9 @@ def _():
         sesion_de(c, "admin"); h = c.get("/operaciones?cola=todo").text
         fila = h[h.index("Cristy Linea"):][:3000]
         assert "Porche Visible" in fila and "1× Delivery" not in fila
+        h = c.get("/ordenes?estado=todas").text
+        fila = h[h.index("Cristy Linea"):][:2000]
+        assert "Porche Visible" in fila and "1× Delivery" not in fila, "en Órdenes tampoco: ya está en la columna Delivery y en el total"
 
 
 @prueba("Operaciones: 'Quitar entrega' en un retiro de pack programado por error lo deja sin programar y sale de la lista; un delivery ya cobrado no se pierde")
@@ -3660,6 +3872,35 @@ def _():
         r = con.execute("SELECT * FROM packs WHERE id=?", (k2,)).fetchone()
         assert r["fecha_programada"] is None and r["delivery_pagado"] == 1 and r["delivery_programado"] == 5, "lo ya cobrado queda anotado"
         sesion_de(c, "taller"); c.post(f"/packs/{k2}/desprogramar")
+        con.close()
+
+
+@prueba("Operaciones: 'Quitar entrega' en un repuesto prepagado agendado lo devuelve a sin programar y sale de la lista; un delivery ya cobrado no se pierde")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy_ = datetime.date.today().isoformat()
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Evelia Prepquita','Evelia')").lastrowid
+        o = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega) VALUES ('#8346',?,'entregada','pagada',24,0,'delivery')", (cid,)).lastrowid
+        def prep(pagado):
+            return con.execute("""INSERT INTO repuestos_prepagados (cliente_id,orden_id,tamano,pagado_en,fecha_programada,tipo_entrega,despachador,delivery,delivery_pagado)
+                                  VALUES (?,?,'Grande','2026-05-01',?,'delivery','Ingrid',5,?)""", (cid, o, hoy_, pagado)).lastrowid
+        r1 = prep(0); con.commit()
+        sesion_de(c, "admin")
+        assert "Evelia Prepquita" in c.get("/operaciones?cola=todo").text
+        assert f"/prepagados/{r1}/desprogramar" in c.get("/operaciones?cola=todo").text, "el botón está en Otro día"
+        c.post(f"/prepagados/{r1}/desprogramar", data={"volver": "/operaciones"})
+        r = con.execute("SELECT * FROM repuestos_prepagados WHERE id=?", (r1,)).fetchone()
+        assert r["fecha_programada"] is None and r["despachador"] is None and r["delivery"] == 0 and r["entregado_en"] is None
+        assert "Evelia Prepquita" not in c.get("/operaciones?cola=todo").text
+        assert "Evelia Prepquita" in c.get("/prepagados?ver=sin_programar").text, "vuelve a sin programar"
+        con.execute("DELETE FROM repuestos_prepagados WHERE id=?", (r1,)); r2 = prep(1); con.commit()
+        c.post(f"/prepagados/{r2}/desprogramar", data={"volver": "/operaciones"})
+        r = con.execute("SELECT * FROM repuestos_prepagados WHERE id=?", (r2,)).fetchone()
+        assert r["fecha_programada"] is None and r["delivery_pagado"] == 1 and r["delivery"] == 5, "lo ya cobrado queda anotado"
+        con.execute("UPDATE repuestos_prepagados SET fecha_programada=? WHERE id=?", (hoy_, r2)); con.commit()
+        sesion_de(c, "taller"); c.post(f"/prepagados/{r2}/desprogramar")
+        assert con.execute("SELECT fecha_programada FROM repuestos_prepagados WHERE id=?", (r2,)).fetchone()[0] == hoy_, "el taller no puede"
         con.close()
 
 
@@ -4061,6 +4302,102 @@ def _():
         assert "Retiro Hoy" in hi and "Prepagado SinDesp" in hi, "Inicio: los retiros de hoy salen en la lista de Entregas de hoy"
 
 
+@prueba("Nueva orden en el teléfono: el buscador de clientes es el del ERP (la lista del teléfono no mostraba los clientes)")
+def _():
+    js = (A.BASE / "static" / "controles.js").read_text(); css = (A.BASE / "static" / "estilo.css").read_text()
+    assert "if (!matchMedia('(pointer:fine)').matches) return;" not in js, "en el teléfono no se apagaba todo: el buscador quedaba con la lista del teléfono"
+    assert "document.querySelectorAll(`${ZONA} input[list]:not([data-ctl])`).forEach(mejorarCombo);" in js, "el buscador se aplica en computadora y en teléfono"
+    assert ".ctl-pop.ctl-en-linea{position:static" in css, "en el teléfono la lista sale debajo del campo"
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin")
+        assert 'src="/static/controles.js?v=' in c.get("/operaciones").text, "el teléfono no se queda con una copia vieja del buscador"
+        h = c.get("/ordenes/nueva/panel").text
+        assert 'list="cl" id="cl-in"' in h and '<datalist id="cl">' in h
+
+
+@prueba("Deshacer entrega de pack: el 3º de 3 marcado por error vuelve a por entregar, se le quita el viaje al despachador y el cobro del delivery (o queda pagado si se deja)")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today().isoformat()
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono) VALUES (58,'Iliana Prueba','Iliana','04141112288')")
+        oid = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,total,tipo_entrega) VALUES ('#88',58,'entregada','pagada',64,64,'delivery')").lastrowid
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,fecha,estado) VALUES (?,'Pago Móvil',64,'2026-05-06','confirmado')", (oid,))
+        pid = con.execute("INSERT INTO packs (cliente_id,orden_id,unidades,entregadas_inicio,estado) VALUES (58,?,3,1,'activo')", (oid,)).lastrowid
+        con.execute("INSERT INTO entregas_repuesto (pack_id,fecha,tipo_entrega) VALUES (?,'2026-05-07','delivery')", (pid,))
+        con.commit()
+        sesion_de(c, "logistica")
+        def entregar():
+            c.post(f"/packs/{pid}/programar", data={"fecha": hoy, "tipo_entrega": "delivery", "delivery": "5", "delivery_pagado": "0", "despachador": "Ingrid"})
+            c.post(f"/packs/{pid}/entregar", data={"fecha": hoy, "tipo_entrega": "delivery", "despachador": "Ingrid", "delivery_cobrado": "5", "pago_forma": "Efectivo USD"})
+        entregar()
+        assert con.execute("SELECT estado FROM packs WHERE id=?", (pid,)).fetchone()[0] == "completo"
+        assert con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == 69
+        h = c.get(f"/ordenes/{oid}/panel").text
+        assert f"/packs/{pid}/deshacer-entrega" in h and "Quitar el cobro de" in h
+        assert h.count("Deshacer entrega") == 1, "solo la última entrega del pack se deshace"
+        c.post(f"/packs/{pid}/deshacer-entrega", data={"quitar_cobro": "1"})
+        k = con.execute("SELECT * FROM packs WHERE id=?", (pid,)).fetchone()
+        assert con.execute("SELECT COUNT(*) FROM entregas_repuesto WHERE pack_id=?", (pid,)).fetchone()[0] == 1
+        assert (k["estado"], k["fecha_programada"], k["tipo_programado"], k["despachador_programado"]) == ("activo", hoy, "delivery", "Ingrid"), dict(k)
+        assert con.execute("SELECT COUNT(*) FROM viajes_despachador WHERE pack_id=?", (pid,)).fetchone()[0] == 0, "a Ingrid no se le paga un viaje que no hizo"
+        o = con.execute("SELECT total, estado_pago FROM ordenes WHERE id=?", (oid,)).fetchone()
+        assert (o["total"], o["estado_pago"]) == (64, "pagada"), dict(o)
+        assert con.execute("SELECT SUM(monto_usd) FROM pagos WHERE orden_id=?", (oid,)).fetchone()[0] == 64
+        d = con.execute("SELECT detalle FROM historial WHERE orden_id=? ORDER BY id DESC LIMIT 1", (oid,)).fetchone()[0]
+        assert d.startswith("Se deshizo la entrega del repuesto 3 de 3") and "Ingrid ya no se le debe" in d and "se quitó el cobro" in d, d
+        # sin quitar el cobro: el delivery queda pagado y al entregar de verdad no se cobra otra vez
+        entregar(); c.post(f"/packs/{pid}/deshacer-entrega", data={})
+        assert con.execute("SELECT delivery_pagado FROM packs WHERE id=?", (pid,)).fetchone()[0] == 1
+        assert con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == 69
+        c.post(f"/packs/{pid}/entregar", data={"fecha": hoy, "tipo_entrega": "delivery", "despachador": "Ingrid", "delivery_cobrado": "5", "pago_forma": "Efectivo USD"})
+        assert con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == 69, "no se cobra dos veces"
+        assert con.execute("SELECT COUNT(*) FROM viajes_despachador WHERE pack_id=?", (pid,)).fetchone()[0] == 1
+        # un despachador no puede deshacer
+        sesion_de(c, "despachador"); c.post(f"/packs/{pid}/deshacer-entrega", data={"quitar_cobro": "1"})
+        assert con.execute("SELECT estado FROM packs WHERE id=?", (pid,)).fetchone()[0] == "completo"
+        con.close()
+
+
+@prueba("Viaje a la agencia: el pedido que pasa a otro día sale del viaje de hoy y va al de ese día; lo ya entregado no sale por llevar; entregar lo último cierra el viaje")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today(); h = hoy.isoformat(); man = (hoy + datetime.timedelta(days=1)).isoformat()
+        con.execute("UPDATE ordenes SET viaje_id=NULL")
+        p = con.execute("SELECT id FROM productos WHERE tipo='producto' AND requiere_color=0 LIMIT 1").fetchone()["id"]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,cedula,ciudad) VALUES ('Rosana Viaje','Rosana','V9','Mérida')").lastrowid
+        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,monto,pedidos) VALUES (?,'Ingrid','MRW',2,4)", (h,)).lastrowid
+        ids = []
+        for n in ("#VA1", "#VA2", "#VA3", "#VA4"):
+            o = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,fecha_prometida,viaje_id) VALUES (?,?,'pendiente','pagada',40,0,'nacional','MRW',?,?)", (n, cid, h, v)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Rampa',1,40,40)", (o, p)); ids.append(o)
+        con.execute("UPDATE ordenes SET estado='entregada', fecha_entrega=? WHERE id=?", (h, ids[0]))   # Gladys: ya se entregó
+        con.commit(); sesion_de(c, "admin")
+        for o in ids[2:]: c.post(f"/ordenes/{o}/fecha?volver=/operaciones", data={"fecha": man}, follow_redirects=False)
+        hoy_v = [x for x in A.viajes_por_llevar(con, "Ingrid") if x["fecha"][:10] == h]
+        assert len(hoy_v) == 1 and [x["numero"] for x in hoy_v[0]["paquetes"]] == ["#VA2"] and hoy_v[0]["pedidos"] == 1, hoy_v
+        nuevos = {r["viaje_id"] for r in con.execute(f"SELECT viaje_id FROM ordenes WHERE id IN ({ids[2]},{ids[3]})")}
+        assert len(nuevos) == 1, "los dos van al mismo viaje de mañana"
+        w = con.execute("SELECT * FROM viajes_agencia WHERE id=?", (nuevos.pop(),)).fetchone()
+        assert (w["fecha"], w["despachador"], w["agencia"], w["monto"], w["pedidos"]) == (man, "Ingrid", "MRW", 2, 2), dict(w)
+        # esperar aviso: sale del viaje
+        c.post(f"/ordenes/{ids[3]}/fecha?volver=/operaciones", data={"espera": "1"}, follow_redirects=False)
+        assert con.execute("SELECT viaje_id FROM ordenes WHERE id=?", (ids[3],)).fetchone()[0] is None
+        # entregar lo último del viaje de hoy: el viaje cuenta como llevado
+        c.post(f"/ordenes/{ids[1]}/estado", data={"estado": "entregada"}, follow_redirects=False)
+        assert con.execute("SELECT llevado_en FROM viajes_agencia WHERE id=?", (v,)).fetchone()[0], "el viaje se hizo"
+        # la migración del 30 nov: #9414 y #9415 al viaje del 1/12
+        v2 = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,monto,pedidos) VALUES ('2026-11-30','Ingrid','MRW',2,3)").lastrowid
+        for n, f in (("#9411", "2026-11-30"), ("#9414", "2026-12-01"), ("#9415", "2026-12-01")):
+            con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,fecha_prometida,viaje_id) VALUES (?,?,'pendiente','pagada',40,0,'nacional','MRW',?,?)", (n, cid, f, v2))
+        con.executescript((A.BASE / "migraciones" / "028_rosana_y_jade_al_viaje_de_manana.sql").read_text())
+        r = {x["numero"]: x["fecha"] for x in con.execute("SELECT o.numero, v.fecha FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.numero IN ('#9411','#9414','#9415')")}
+        assert r == {"#9411": "2026-11-30", "#9414": "2026-12-01", "#9415": "2026-12-01"}, r
+        assert con.execute("SELECT pedidos FROM viajes_agencia WHERE id=?", (v2,)).fetchone()[0] == 1
+        con.close()
+
+
 @prueba("Hoy en el taller: lo de Tealca (Catia) no dice 'embalar', aunque no tenga viaje; otra oficina de Tealca u otra agencia, sí")
 def _():
     assert A.no_se_embala("Tealca", "Catia") and A.no_se_embala("tealca", None) and A.no_se_embala("Tealca", "")
@@ -4359,7 +4696,7 @@ def _():
         o = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,despachador) VALUES ('#PKD',?,'pendiente','pagada',72,'delivery','Desp Pack')", (cid,)).lastrowid
         con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Pack 3',1,72,72)", (o, p))
         con.execute("INSERT INTO packs (cliente_id,orden_id,producto_id,unidades,entregadas_inicio) VALUES (?,?,?,3,0)", (cid, o, p))
-        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,oficina,monto,pedidos) VALUES (date('now'),'Desp Pack','Tealca','Catia',10,1)").lastrowid
+        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,oficina,monto,pedidos) VALUES (?,'Desp Pack','Tealca','Catia',10,1)", (datetime.date.today().isoformat(),)).lastrowid   # el día de aquí: date('now') de SQLite usa la hora universal, que cerca de medianoche es otro día
         e = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,direccion,viaje_id) VALUES ('#ENV',?,'pendiente','pagada',40,'nacional','Oficina Dr. Portillo',?)", (cid, v)).lastrowid
         con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Comedero',1,40,40)", (e, p))
         con.commit(); sesion_de(c, "admin")

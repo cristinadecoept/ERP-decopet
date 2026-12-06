@@ -143,7 +143,10 @@
 <label>Notas de entrega</label><textarea name="nota" rows="2">{{ x.nota or '' }}</textarea>
 <p style="margin:10px 0 0"><button class="btn chico">Guardar</button></p></form></details>{% endif %}</div>
 {% endfor %}{% for x in o.hechas %}<div class="bloque"><h3>{{ x.n }}ª entrega · repuesto {{ x.n }} de {{ x.de }}</h3>
-<div class="dato"><b>Tipo</b><span>{{ ENTREGA.get(x.tipo,'—') if x.tipo else '—' }}</span><b>Cuándo</b><span>entregada {{ x.fecha|dia }}</span>{% if x.despachador %}<b>Despachador</b><span>{{ x.despachador }}</span>{% endif %}</div></div>
+<div class="dato"><b>Tipo</b><span>{{ ENTREGA.get(x.tipo,'—') if x.tipo else '—' }}</span><b>Cuándo</b><span>entregada {{ x.fecha|dia }}</span>{% if x.despachador %}<b>Despachador</b><span>{{ x.despachador }}</span>{% endif %}</div>
+{% if x.pack_id and 'editar_entrega' in puede %}<details><summary>Deshacer entrega</summary><form method="post" action="/packs/{{ x.pack_id }}/deshacer-entrega" onsubmit="this.volver.value=location.pathname+location.search;return confirm('¿Deshacer la entrega del repuesto {{ x.n }} de {{ x.de }}?')"><input type="hidden" name="volver" value="">
+{% if x.cobro %}<label class="chk"><input type="checkbox" name="quitar_cobro" value="1" checked> Quitar el cobro de {{ x.cobro|usd }} del delivery</label>{% endif %}
+<p style="margin:10px 0 0"><button class="btn chico">Deshacer</button></p></form></details>{% endif %}</div>
 {% endfor %}<div class="bloque"><h3>{{ '1ª entrega del pack' if o.primera_de_pack else 'Entrega' }}</h3>
 <div class="dato"><b>Tipo</b><span>{{ ENTREGA.get(o.tipo_entrega,'—') }}{% if o.tipo_entrega=='nacional' and o.modalidad_envio %} · <b>{{ MODALIDAD[o.modalidad_envio] }}</b>{% endif %}{% if o.promo_envio %} · {{ o.promo_envio }}{% endif %}</span>
 <b>Cuándo</b><span>{% if o.tipo_entrega=='nacional' %}despachar antes de {{ o.fecha_prometida|dia }}{% else %}{{ 'hoy' if o.fecha_prometida==hoy else o.fecha_prometida|dia }}{% endif %}{% if o.franja %} · {{ o.franja }}{% endif %}{% if o.fecha_entrega %} · <b>entregada {{ o.fecha_entrega|fecha(true) }}</b>{% endif %}</span>

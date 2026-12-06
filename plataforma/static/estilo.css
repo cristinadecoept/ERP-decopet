@@ -1598,6 +1598,9 @@ input[type=date][data-ctl]::-webkit-calendar-picker-indicator{pointer-events:non
 .hg-cobrar{color:#b45a1c;font-weight:600;text-decoration:none}.hg-cobrar:hover{text-decoration:underline}
 .ctl-buscar{position:sticky;top:0;z-index:1;width:100%;margin:0 0 4px;padding:8px 10px;border:1px solid var(--linea);border-radius:8px;background:var(--sup);font:inherit;font-size:13.5px}
 .ctl-pop .ctl-op[hidden],.ctl-pop .ctl-vacio[hidden]{display:none}
+/* teléfono: el buscador sale debajo del campo, dentro de la página (no flota sobre el teclado) */
+.ctl-pop.ctl-en-linea{position:static;margin-top:6px;max-height:300px;max-width:none;box-shadow:none;animation:none}
+.ctl-en-linea .ctl-op{padding:11px 12px;font-size:15px}
 .n-casos{display:inline-block;min-width:18px;padding:0 6px;margin-left:6px;border-radius:99px;background:var(--naranja);color:#fff;font-size:11px;line-height:18px;text-align:center;font-weight:700}
 .caso{display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 16px;padding:14px 20px;border-bottom:1px solid var(--linea)}.caso:last-child{border-bottom:0}
 .caso-info{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:5px}.caso-bot{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
@@ -1725,9 +1728,24 @@ html.oscuro .cc-chip.mal{color:#f0a08c}
 .g2:has(>.tarjeta),.g3:has(>.tarjeta),.g2:has(>.tabla){row-gap:16px}
 .pack-tag.lleva-pk{display:flex;width:max-content;margin-top:4px}
 /* una hora puesta en la franja: con su reloj, que no pase desapercibida (Cristina, 12 nov) */
-.pack-tag.hora-tag{display:flex;width:max-content;margin-top:4px;color:#b45a1c;background:#fbeee3}
+.pack-tag.hora-tag{display:flex;width:fit-content;max-width:100%;white-space:normal;line-height:1.25;margin-top:4px;color:#b45a1c;background:#fbeee3}
+.pack-tag.hora-tag svg{flex-shrink:0}
 html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 .res-desp{margin-top:22px}.res-desp>summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--tinta-2);padding:8px 14px;border-radius:999px;background:var(--sup);border:1px solid var(--linea)}
 .res-desp>summary::-webkit-details-marker{display:none}.res-desp>summary::after{content:"›";transform:rotate(90deg);font-size:15px}.res-desp[open]>summary::after{transform:rotate(-90deg)}
 .res-orden{margin-top:0}.res-orden>.resumen{margin-top:12px}
 .res-desp>.op-res{margin-top:12px;background:var(--sup);border-radius:18px;padding:16px;box-shadow:var(--sombra)}
+/* Mis entregas: lo que el despachador todavía no había visto */
+.aviso-nuevos{background:var(--verde-tinte);color:var(--verde-osc);font-weight:700;font-size:14.5px;border-radius:12px;padding:10px 14px;margin:-4px 0 14px}
+.nuevo-tag{display:inline-flex;align-items:center;gap:5px;margin-left:8px;vertical-align:2px;padding:3px 10px 3px 7px;border-radius:99px;
+  font-size:11.5px;font-weight:800;color:#fff;white-space:nowrap;
+  background:linear-gradient(135deg,#3b82f6 0%,#6d5df6 55%,#a855f7 100%);box-shadow:0 3px 10px -3px rgba(109,93,246,.65),inset 0 1px 0 rgba(255,255,255,.3)}
+.nuevo-tag i{font-style:normal;font-size:13px;line-height:1;display:inline-block;animation:nuevo-moto 1.4s ease-in-out infinite}
+@keyframes nuevo-moto{0%,100%{transform:translateX(0)}50%{transform:translateX(2px) rotate(-6deg)}}
+@media (prefers-reduced-motion:reduce){.nuevo-tag i{animation:none}}
+.hora-rango{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}.hora-rango input{width:100%;min-width:0;box-sizing:border-box}
+@media(max-width:420px){.hora-rango{gap:8px}.hora-rango input{padding-left:8px;padding-right:6px}}
+.hora-ped{background:var(--fondo);border-radius:10px;padding:10px 12px;margin-bottom:4px;font-size:13.5px;line-height:1.45}.hora-ped b{font-size:14.5px}
+.hora-vista{margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--verde-tinte);color:var(--verde-osc);font-size:14px;line-height:1.45;font-style:italic}
+.hora-cliente{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:var(--naranja-tinte);color:#9a4a12;font-weight:600;font-size:14px}
+.hora-avisada{display:block;margin-top:4px;font-size:12.5px;color:var(--verde-osc)}.hora-avisada[hidden]{display:none}

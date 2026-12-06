@@ -104,6 +104,7 @@ def cifra(v):
     except ValueError: return 0.0
 
 
+ORIGEN_AIRTABLE = 2   # origen_excel de los pedidos que vinieron de Airtable (importar_pedidos.py)
 PEDIDO_VIEJO = 3   # origen_excel de una orden vieja que Cristina carga a mano: la venta ya está en el Excel y la plata ya entró
 
 
@@ -182,7 +183,9 @@ def _entradas_de(con, oid):
     if not pagos: return []
     dia_o = (o["creado_en"] or "")[:10]
     lineas = con.execute("SELECT * FROM orden_lineas WHERE orden_id=? ORDER BY id", (oid,)).fetchall()
-    ivaf = 1 + o["iva"] / o["subtotal"] if (o["iva"] or 0) > 0 and (o["subtotal"] or 0) > 0 else 1
+    # el IVA / recargo de Cashea va solo sobre los productos de la orden: el delivery agregado aparte no lo lleva (Cristina, 2 dic: #9421, delivery $5 salía $5.76)
+    sub_prod = round(sum(l["total"] or 0 for l in lineas if not l["extra_en"]), 2)
+    ivaf = 1 + o["iva"] / sub_prod if (o["iva"] or 0) > 0 and sub_prod > 0 else 1
     despues = [l for l in lineas if l["extra_en"] and l["extra_en"] != dia_o]          # se agregó otro día
     es_deliv = lambda l: "delivery" in (l["nombre"] or "").lower()
     base = round((o["total"] or 0) - sum(l["total"] or 0 for l in despues), 2)        # el pedido tal como se vendió ese día
@@ -463,12 +466,21 @@ def link_ubicacion(maps, direccion=None, ciudad=None):
     return ""   # nunca un mapa armado con la dirección escrita: Maps puede ubicarla mal (Cristina, 6 oct)
 
 
-def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None):
+HORA_DESDE, HORA_HASTA, HORA_A_LAS = "{desde}", "{hasta}", "{son_las_hasta}"   # las llena el despachador al tocar WhatsApp (mis_entregas.html)
+
+def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None, hora=False, navidad=None):
     """El aviso que el despachador le manda al cliente antes de llevarle el pedido (Cristina, 6 oct: con 💚🐶👋🏻👀🙌🏻; en Decopet
-    el corazón siempre es verde, nunca rojo). Lleva a dónde va y el link del mapa, y le pide confirmar que es su dirección."""
+    el corazón siempre es verde, nunca rojo). Lleva a dónde va y el link del mapa, y le pide confirmar que es su dirección.
+    Con hora: el despachador pone entre qué horas llega, siempre un rango, para que el cliente se organice; y si a la
+    última hora no le ha escrito, que le avise (Cristina, 4 dic: en Navidad están full y hay mucha cola)."""
     que = re.sub(r"[⟪⟫]", "", str(lleva or "")).strip()
-    lin = [f"¡Hola{' ' + cliente if cliente else ''}! 👋🏻 Soy {despachador} de Decopet 💚",
-           (f"Mañana te llevo tu pedido: {que} 🐶" if manana else f"Estoy por llevarte tu pedido: {que} 🐶")]
+    lin = [f"¡Hola{' ' + cliente if cliente else ''}! 👋🏻 Soy {despachador} de Decopet 💚"]
+    if hora:
+        cuando = f"programado para {'mañana' if manana else 'hoy'} entre {HORA_DESDE} y {HORA_HASTA}"
+        # con aire entre párrafos (Cristina, 4 dic) y diciendo qué le llega (Cristina, 5 dic: faltaba el producto)
+        lin += ["", *([f"*Tu pedido: {que}* 🐶", f"Está {cuando}"] if que else [f"Tu pedido está {cuando} 🐶"]), ""]
+    else:
+        lin.append(f"Mañana te llevo tu pedido: {que} 🐶" if manana else f"Estoy por llevarte tu pedido: {que} 🐶")
     link = link_ubicacion(maps, direccion, ciudad)
     if link:   # ubicación guardada de verdad (la que mandó el cliente)
         lin.append(f"Voy a: {direccion}" if direccion else "Voy a esta ubicación:")
@@ -479,8 +491,50 @@ def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=
         lin.append("¿Me confirmas que es tu dirección y me mandas tu ubicación por aquí? 📍🙏🏻")
     else:
         lin.append("¿Me pasas tu dirección y tu ubicación por aquí? 📍")
-    lin.append("Te aviso cuando esté en camino 🙌🏻" if manana else "Te aviso cuando esté cerca 👀")
+    if hora:
+        if navidad is None: navidad = datetime.date.today().month == 12
+        lin.append("")
+        if navidad: lin.append("Como es Navidad estamos full y hay mucha cola 🎄")
+        lin.append(f"Si por alguna razón {HORA_A_LAS} y no te he escrito, avísame por aquí y te digo cuánto me falta 🙌🏻")
+    else:
+        lin.append("Te aviso cuando esté en camino 🙌🏻" if manana else "Te aviso cuando esté cerca 👀")
     return "\n".join(lin)
+
+
+_HORA_RE = r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|a\.\s*m\.?|pm|p\.\s*m\.?|m\b|del mediod[ií]a|mediod[ií]a)?"
+
+def franja_rango(franja):
+    """La hora que pidió el cliente ('Horario / franja' de la orden: '7 pm', '1 – 4 pm', 'Antes de la 1pm', 'después de
+    las 3') como 'HH:MM|HH:MM' (desde|hasta, vacío si no tiene); '' si no se entiende. Con eso la ventanita de Mis entregas
+    pone las horas y no deja darle al cliente una hora que no le sirve (Cristina, 4 dic). Sin am/pm: de 1 a 7 es de tarde."""
+    t = unicodedata.normalize("NFKC", str(franja or "")).lower().strip()
+    if not t: return ""
+    t = re.sub(r"(?<!\d)(\d{1,2})(\d{2})(?!\d)", r"\1:\2", t)   # '630 a 730pm', '130pm'
+    hs = list(re.finditer(_HORA_RE, t))
+    hs = [m for m in hs if 0 < int(m.group(1)) <= 24 and int(m.group(2) or 0) < 60]
+    if not hs or len(hs) > 2: return ""
+    def suf(m):
+        x = (m.group(3) or "").replace(" ", "").replace(".", "")
+        return "pm" if x.startswith("p") or x in ("m",) or "medio" in x else ("am" if x.startswith("a") else "")
+    def a24(h, mi, sf):
+        if sf == "pm" and h < 12: h += 12
+        elif sf == "am" and h == 12: h = 0
+        elif not sf and 1 <= h <= 7: h += 12
+        return h * 60 + mi
+    def hhmm(v): return f"{v // 60:02d}:{v % 60:02d}"
+    if len(hs) == 2:
+        (m1, m2) = hs; s1, s2 = suf(m1), suf(m2)
+        h1, h2 = int(m1.group(1)), int(m2.group(1))
+        b = a24(h2, int(m2.group(2) or 0), s2)
+        if s1: a = a24(h1, int(m1.group(2) or 0), s1)
+        elif s2 == "pm" and h1 < 12 and (h1 + 12) * 60 <= b: a = (h1 + 12) * 60 + int(m1.group(2) or 0)   # '1 – 4 pm'
+        elif s2: a = (h1 % 12 if s2 == "am" else h1) * 60 + int(m1.group(2) or 0)                     # '11 – 2 pm'
+        else: a = a24(h1, int(m1.group(2) or 0), "")
+        return f"{hhmm(a)}|{hhmm(b)}" if a < b else ""
+    m = hs[0]; v = a24(int(m.group(1)), int(m.group(2) or 0), suf(m))
+    if re.search(r"\bantes\b|\bhasta\b", t): return f"|{hhmm(v)}"
+    if re.search(r"despu[eé]s|a partir|desde", t): return f"{hhmm(v)}|"
+    return f"{hhmm(v)}|{hhmm(v)}"
 
 
 def wa_aviso(tel, cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None):
@@ -492,8 +546,24 @@ def wa_aviso(tel, cliente, despachador, lleva, manana=False, direccion=None, map
 
 
 tpl.env.filters.update(usd=usd_html, fecha=fmt_fecha, hace=hace, dia=fmt_dia, wa=wa)
+_MINUSCULAS = {"de", "del", "y", "e", "en", "con", "a", "al", "por"}   # los artículos van con mayúscula: La Trinidad, El Parque
+
+def sin_gritar(t):
+    """Una dirección escrita toda en MAYÚSCULAS se muestra en letra normal ('ZONA INDUSTRIAL LA TRINIDAD, CALLE SANTA ANA'
+    → 'Zona Industrial La Trinidad, Calle Santa Ana'). Lo guardado no cambia. Lo que tiene números (UD-4, 5B) queda igual."""
+    t = str(t or ""); letras = [c for c in t if c.isalpha()]
+    if len(letras) < 6 or sum(c.isupper() for c in letras) < 0.8 * len(letras): return t
+    def palabra(m):
+        w = m.group(0)
+        if any(c.isdigit() for c in w): return w
+        lw = w.lower()
+        return lw if (lw in _MINUSCULAS and m.start() > 0) else lw[:1].upper() + lw[1:]
+    return re.sub(r"[^\s,;.()/]+", palabra, t)
+
+tpl.env.filters["sin_gritar"] = sin_gritar
 tpl.env.globals["wa_aviso"] = wa_aviso
 tpl.env.globals["texto_aviso"] = texto_aviso
+tpl.env.globals["franja_rango"] = franja_rango
 tpl.env.globals["navegacion"] = navegacion
 def wa_api(tel):
     """Chat de WhatsApp por el enlace directo (api.whatsapp.com): wa.me daña los emojis del texto al redirigir."""
@@ -1079,6 +1149,7 @@ def solo_taller(request):
 def render(request, nombre, **ctx):
     rol = rol_de(request)
     ctx["v_css"] = int((BASE / "static" / "estilo.css").stat().st_mtime)  # evita que el navegador use una copia vieja del estilo
+    ctx["v_js"] = int((BASE / "static" / "controles.js").stat().st_mtime)   # lo mismo para las listas y el buscador
     if "tasa" not in ctx:
         con = sqlite3.connect(DB); con.row_factory = sqlite3.Row; ctx["tasa"] = tasa_hoy(con); con.close()
     ctx.update(request=request, rol=rol, puede=PERMISOS[rol], hoy=datetime.date.today().isoformat(),
@@ -1547,7 +1618,8 @@ def cargar_ordenes(con, filtros, rol, sin_limite=False):
                  || COALESCE((SELECT '@PACK' || (k.unidades - k.entregadas_inicio - (SELECT COUNT(*) FROM entregas_repuesto e WHERE e.pack_id=k.id)) || '/' || k.unidades
                               FROM packs k WHERE k.orden_id=o.id AND k.producto_id=l.producto_id
                               AND (o.estado='entregada' OR k.entregadas_inicio=0)   -- antes de entregar no se adelanta cuántos le quedan
-                              AND k.unidades - k.entregadas_inicio - (SELECT COUNT(*) FROM entregas_repuesto e WHERE e.pack_id=k.id) > 0 LIMIT 1), ''), '||') FROM orden_lineas l WHERE l.orden_id=o.id) lineas_txt,
+                              AND k.unidades - k.entregadas_inicio - (SELECT COUNT(*) FROM entregas_repuesto e WHERE e.pack_id=k.id) > 0 LIMIT 1), ''), '||') FROM orden_lineas l WHERE l.orden_id=o.id
+                AND (lower(trim(l.nombre)) NOT LIKE 'delivery%' OR lower(trim(l.nombre)) LIKE 'delivery prepagado%')) lineas_txt,   -- el delivery ya está en su columna y en el total (Cristina, 2 dic)
              (SELECT COUNT(*) FROM incidencias i WHERE i.orden_id=o.id AND i.estado='abierta') incidencias,
              (SELECT forma FROM pagos p WHERE p.orden_id=o.id ORDER BY id LIMIT 1) forma_pago,
              (SELECT MIN(COALESCE(confirmado_en, fecha)) FROM pagos p WHERE p.orden_id=o.id AND p.estado='confirmado') pagada_en,
@@ -1804,9 +1876,15 @@ def orden_panel(request: Request, oid: int, con=Depends(db)):
     # las que ya se hicieron después de la 1ª (2ª, 3ª…), cada una con su día y quién la llevó
     o["hechas"] = []
     for k in con.execute("SELECT id, unidades, entregadas_inicio FROM packs WHERE orden_id=? ORDER BY id", (oid,)).fetchall():
-        for i, e in enumerate(con.execute("SELECT fecha, tipo_entrega, despachador FROM entregas_repuesto WHERE pack_id=? ORDER BY fecha, id", (k["id"],)).fetchall()):
+        es = con.execute("SELECT id, fecha, tipo_entrega, despachador FROM entregas_repuesto WHERE pack_id=? ORDER BY fecha, id", (k["id"],)).fetchall()
+        ultima = max((e["id"] for e in es), default=None)
+        for i, e in enumerate(es):
             n = (k["entregadas_inicio"] or 0) + i + 1
-            o["hechas"].append(dict(n=n, de=k["unidades"], fecha=e["fecha"], tipo=e["tipo_entrega"], despachador=e["despachador"]))
+            h = dict(n=n, de=k["unidades"], fecha=e["fecha"], tipo=e["tipo_entrega"], despachador=e["despachador"])
+            if e["id"] == ultima:   # solo la última de cada pack se puede deshacer (si se marcó por error)
+                c_ = cobro_de_entrega(con, oid, e["fecha"])
+                h.update(pack_id=k["id"], cobro=c_["total"] if c_ else 0)
+            o["hechas"].append(h)
     o["hechas"].sort(key=lambda h: (h["fecha"] or "", h["n"]), reverse=True)
     vendibles = con.execute("""SELECT id, nombre, precio, requiere_color FROM productos WHERE activo=1 AND tipo NOT IN ('opcion','insumo') AND COALESCE(sku,'') NOT LIKE 'PACK%'
                                ORDER BY categoria, nombre""").fetchall()
@@ -1907,6 +1985,8 @@ def cambiar_estado(request: Request, oid: int, estado: str = Form(...), motivo: 
         if o["pagado"] > 0: sets.append("estado_pago='reembolsada'")
     args.append(oid)
     con.execute(f"UPDATE ordenes SET {', '.join(sets)} WHERE id=?", args)
+    if estado == "entregada": cerrar_viaje_si_ya_se_entrego(con, oid)   # era lo último del viaje a la agencia: el viaje se hizo
+    elif estado == "cancelada": soltar_de_viaje(con, oid)
     registrar(con, oid, uid, "estado", f"{E_LABEL[o['estado']]} → {E_LABEL[estado]}", motivo or None)
     con.commit(); return volver(oid, request)
 
@@ -2301,6 +2381,10 @@ async def editar_entrega(request: Request, oid: int, con=Depends(db)):
     cambios = [f"{c}: '{o[c] or ''}' → '{f.get(c) or ''}'" for c in campos if (o[c] or "") != (f.get(c) or "")]
     con.execute(f"UPDATE ordenes SET {', '.join(c + '=?' for c in campos)} WHERE id=?", [f.get(c) or None for c in campos] + [oid])
     if (o["fecha_prometida"] or "") != (f.get("fecha_prometida") or ""): con.execute("UPDATE ordenes SET espera_aviso=0 WHERE id=?", (oid,))   # ya tiene fecha
+    # ya no va por agencia (pasó a delivery o pick-up): sale del viaje que tenía asignado, si todavía no se llevó (Cristina, 27 nov)
+    if f.get("tipo_entrega") != "nacional" and o["viaje_id"]: soltar_de_viaje(con, oid)
+    elif o["viaje_id"] and (o["fecha_prometida"] or "") != (f.get("fecha_prometida") or ""):   # otro día: va al viaje de ese día
+        viaje_a_su_dia(con, oid, f.get("fecha_prometida"), uid_de(request))
     if dom != (o["a_domicilio"] or 0):
         con.execute("UPDATE ordenes SET a_domicilio=? WHERE id=?", (dom, oid)); cambios.append("a domicilio" if dom else "en la oficina de la agencia")
     # pasó a pick-up: el delivery se quita solo si Cristina lo pidió (si no, queda como estaba)
@@ -2337,6 +2421,47 @@ def paga_otro_dia(request: Request, oid: int, fecha: str = Form(""), con=Depends
     con.commit(); return volver(oid, request)
 
 
+def soltar_de_viaje(con, oid):
+    """La orden sale del viaje a la agencia que todavía no se llevó; si el viaje queda vacío, se quita. Devuelve el viaje del que salió."""
+    v = con.execute("""SELECT v.* FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.id=? AND v.llevado_en IS NULL""", (oid,)).fetchone()
+    if not v: return None
+    con.execute("UPDATE ordenes SET viaje_id=NULL WHERE id=?", (oid,))
+    con.execute("UPDATE viajes_agencia SET pedidos=MAX(0, pedidos-1) WHERE id=?", (v["id"],))
+    if not con.execute("SELECT 1 FROM ordenes WHERE viaje_id=? UNION ALL SELECT 1 FROM packs WHERE viaje_id=?", (v["id"], v["id"])).fetchone():
+        con.execute("DELETE FROM viajes_agencia WHERE id=? AND pagado=0", (v["id"],))   # quedó vacío: no hay viaje
+    return v
+
+
+def viaje_a_su_dia(con, oid, fecha, uid=None):
+    """Se cambió el día de un pedido que ya estaba en un viaje a la agencia (Cristina, 30 nov: Rosana y Jade pasaron a mañana
+    y le seguían saliendo a Ingrid para hoy). Sale de ese viaje y va al del día nuevo, con el mismo despachador y la misma
+    oficina; si ese día no hay viaje, se abre uno. Sin fecha (espera que el cliente avise) solo sale del viaje."""
+    v = con.execute("""SELECT v.* FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.id=? AND v.llevado_en IS NULL""", (oid,)).fetchone()
+    fecha = (fecha or "")[:10]
+    if not v or (fecha and fecha == (v["fecha"] or "")[:10]): return
+    soltar_de_viaje(con, oid)
+    if not fecha:
+        registrar(con, oid, uid, "despachador", f"Sale del viaje de {v['despachador']} a {v['agencia'] or 'la agencia'}"); return
+    w = con.execute("""SELECT id FROM viajes_agencia WHERE despachador=? AND COALESCE(agencia,'')=COALESCE(?,'') AND COALESCE(oficina,'')=COALESCE(?,'')
+                       AND llevado_en IS NULL AND pagado=0 AND substr(fecha,1,10)=? ORDER BY id LIMIT 1""", (v["despachador"], v["agencia"], v["oficina"], fecha)).fetchone()
+    if w: vid = w["id"]; con.execute("UPDATE viajes_agencia SET pedidos=pedidos+1 WHERE id=?", (vid,))
+    else:
+        vid = con.execute("""INSERT INTO viajes_agencia (fecha, despachador, agencia, oficina, monto, pedidos, usuario_id) VALUES (?,?,?,?,?,1,?)""",
+                          (fecha, v["despachador"], v["agencia"], v["oficina"], v["monto"], uid)).lastrowid
+    con.execute("UPDATE ordenes SET viaje_id=? WHERE id=?", (vid, oid))
+    f = fmt_fecha(fecha)
+    registrar(con, oid, uid, "despachador", f"{v['despachador']} lo lleva a {v['agencia'] or 'la agencia'} {f if f in ('hoy', 'mañana') else 'el ' + f}")
+
+
+def cerrar_viaje_si_ya_se_entrego(con, oid):
+    """Si todo lo de un viaje a la agencia ya está entregado (se marcó uno por uno), el viaje se hizo: cuenta como llevado."""
+    v = con.execute("""SELECT v.id FROM ordenes o JOIN viajes_agencia v ON v.id=o.viaje_id WHERE o.id=? AND v.llevado_en IS NULL""", (oid,)).fetchone()
+    if not v: return
+    falta = con.execute("""SELECT 1 FROM ordenes WHERE viaje_id=? AND estado IN ('pendiente','en_ruta')
+                           UNION ALL SELECT 1 FROM packs WHERE viaje_id=?""", (v["id"], v["id"])).fetchone()
+    if not falta: con.execute("UPDATE viajes_agencia SET llevado_en=datetime('now','localtime') WHERE id=?", (v["id"],))
+
+
 @app.post("/ordenes/{oid}/fecha")
 def reprogramar_orden(request: Request, oid: int, fecha: str = Form(""), espera: str = Form(""), con=Depends(db)):
     """'Otro día' desde Operaciones: una orden que todavía no salió pasa a otra fecha. Lo demás de la entrega queda igual.
@@ -2348,11 +2473,13 @@ def reprogramar_orden(request: Request, oid: int, fecha: str = Form(""), espera:
         if not o["espera_aviso"]:
             con.execute("UPDATE ordenes SET espera_aviso=1 WHERE id=?", (oid,))
             registrar(con, oid, uid_de(request), "entrega", "Espera que el cliente avise cuándo")
+            viaje_a_su_dia(con, oid, "", uid_de(request))
             con.commit()
     elif o and o["estado"] == "pendiente" and fecha and (fecha != o["fecha_prometida"] or o["espera_aviso"]):
         con.execute("UPDATE ordenes SET fecha_prometida=?, espera_aviso=0 WHERE id=?", (fecha, oid))
         f = fmt_fecha(fecha)
         registrar(con, oid, uid_de(request), "entrega", f"Reprogramada para {f if f in ('hoy', 'mañana') else 'el ' + f}")
+        viaje_a_su_dia(con, oid, fecha, uid_de(request))
         con.commit()
     return volver(oid, request)
 
@@ -3280,6 +3407,9 @@ def operaciones(request: Request, cola: str = "hoy", tipo: str = "", agencia: st
     junto = {t["id"] for o in lista for t in o.get("tambien_cobrar") or []}
     lista = [o for o in lista if o.get("id") not in junto]   # ese pedido ya se cobra en la fila de la entrega: no sale dos veces
     for o in lista: o["wa_msj"] = mensaje_whatsapp_entrega(con, o, hoy)
+    for o in lista:   # la hora que el despachador ya le dio al cliente (Mis entregas)
+        k = f"prep:{o['rid']}" if o.get("es_prepagado") else (f"pack:{o['pack_id']}" if o.get("es_pack") else f"orden:{o['id']}")
+        o["hora_avisada"] = horas_avisadas(con, [(k, max(o["fecha_op"], hoy))]).get(k)   # lo atrasado se lleva hoy
     for o in lista:   # volvió de la calle sin entregar: que se note, para no confundirlo con uno nuevo
         if o.get("id") and o["estado"] == "pendiente":
             h_ = con.execute("SELECT detalle, creado_en FROM historial WHERE orden_id=? AND accion='estado' ORDER BY id DESC LIMIT 1", (o["id"],)).fetchone()
@@ -6187,6 +6317,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
     (Cristina, 3 oct 2026); desde el día siguiente, si no se contactó, pasa a 'atrasado' (se ve en Seguimientos, no en Inicio).
     Entran también los clientes viejos de Airtable (ficha PRO o Básico, sin el porche como pedido, o solo en el Registro
     de ventas) y nadie sale de la lista por llevar mucho sin comprar: se deja de escribirle solo si se marca 'Ya no lo usa'.
+    Salvo los de Airtable que nunca compraron repuesto (ni en las órdenes ni en el Registro de ventas): esos no salen.
     Los que ya estaban vencidos antes de INTEGRAR_DESDE no entran de golpe: cada día se suman VIEJOS_POR_DIA a 'Hoy',
     primero los que compraron hace menos y más veces. El que no se contactó el día que le tocaba sigue en 'Hoy' los días
     siguientes con la marca 'Atrasado' (Cristina, 29 oct 2026: antes pasaba a la pestaña Atrasados y se perdía de vista)."""
@@ -6200,10 +6331,18 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
         r = hechos.get(clave); return (r is None) or (r["posponer_hasta"] and r["posponer_hasta"] <= h)
     # tenía perros y fallecieron todos: no se le ofrece repuesto ni porche (vuelve solo si se le anota un perro nuevo)
     sin_perro = {r[0] for r in con.execute("SELECT cliente_id FROM mascotas GROUP BY cliente_id HAVING SUM(fallecida IS NULL)=0")}
+    # quien compró un repuesto o un pack según el Registro de ventas (por el nombre escrito)
+    # (en minúsculas con Python: el lower de SQLite no baja las tildes y 'JOSÉ' no cruzaría con 'José')
+    con_repuesto_reg = {(r[0] or "").strip().lower() for r in con.execute("SELECT DISTINCT cliente FROM registro_ventas WHERE lower(producto) LIKE '%repuesto%'")}
+    def airtable_sin_repuesto(nombre):
+        """Cliente de Airtable que nunca compró repuesto: no se le hace seguimiento (Cristina, 5 dic 2026: no hace falta
+        escribirle a quien compró el porche hace 200 días y nunca pidió repuesto; sí a los que compraban y a los nuevos)."""
+        return (nombre or "").strip().lower() not in con_repuesto_reg
     for m in con.execute("""SELECT c.id, c.nombre, c.telefono, c.porche_tamano ficha_tamano,
         MAX(CASE WHEN p.sku LIKE 'PRO-%' THEN COALESCE(o.fecha_entrega, substr(o.creado_en,1,10)) END) porche,
         MAX(CASE WHEN p.sku='PRO-G' THEN 'Grande' WHEN p.sku='PRO-M' THEN 'Mediano' END) tamano,
-        MAX(CASE WHEN p.categoria='repuesto' THEN COALESCE(o.fecha_entrega, substr(o.creado_en,1,10)) END) ult_rep
+        MAX(CASE WHEN p.categoria='repuesto' THEN COALESCE(o.fecha_entrega, substr(o.creado_en,1,10)) END) ult_rep,
+        MIN(CASE WHEN p.sku LIKE 'PRO-%' THEN o.origen_excel END) porche_origen
         FROM clientes c JOIN ordenes o ON o.cliente_id=c.id AND o.estado!='cancelada' JOIN orden_lineas l ON l.orden_id=o.id JOIN productos p ON p.id=l.producto_id
         GROUP BY c.id HAVING porche IS NOT NULL OR (c.porche_version='PRO' AND ult_rep IS NOT NULL)"""):
         # ficha PRO de Airtable sin el porche como pedido: se cuenta desde su último repuesto
@@ -6228,6 +6367,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
         ref = max(fechas_ref); dias = (hoy - datetime.date.fromisoformat(ref[:10])).days
         if dias < intervalo: continue
         primero = ult is None or (m["porche"] is not None and ult < m["porche"])
+        if ult is None and m["porche_origen"] == ORIGEN_AIRTABLE and airtable_sin_repuesto(m["nombre"]): continue
         clave = f"seg:{m['id']}:{ref[:10]}"
         if not vivo(clave): continue
         prepag = con.execute("SELECT COUNT(*) FROM repuestos_prepagados WHERE cliente_id=? AND entregado_en IS NULL", (m["id"],)).fetchone()[0]
@@ -6246,7 +6386,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
     for c_ in con.execute("""SELECT c.id, c.nombre, c.telefono, c.porche_tamano FROM clientes c
         WHERE c.porche_version='PRO' AND NOT EXISTS (SELECT 1 FROM ordenes o WHERE o.cliente_id=c.id AND o.estado!='cancelada')"""):
         ult, n = registro.get((c_["nombre"] or "").strip().lower(), (None, 0))
-        if c_["id"] in sin_perro or not ult: continue
+        if c_["id"] in sin_perro or not ult or airtable_sin_repuesto(c_["nombre"]): continue
         r = dict(c_, ult=ult, n=n)
         dias = (hoy - datetime.date.fromisoformat(r["ult"])).days
         if dias < CICLO_REPUESTO: continue
@@ -6282,7 +6422,12 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
     # Desde el día siguiente, si no se contactaron, pasan a 'atrasado' como cualquier otro.
     integrados = dict(con.execute("SELECT cliente_id, dia FROM seguimientos_integrados").fetchall())
     cupo = VIEJOS_POR_DIA - sum(1 for d_ in integrados.values() if d_ == h)
-    viejos.sort(key=lambda s: (s["_ult"], s["_n"]), reverse=True)
+    # El orden de la fila usa la última compra REAL: la más reciente entre el ERP y el Registro de ventas (Cristina, 23 nov:
+    # Francisca Toro recibió repuestos en julio y agosto, pero el ERP solo tenía la fecha aproximada de mayo y quedó al fondo).
+    def ult_real(s):
+        u, _ = registro.get((s["cliente"] or "").strip().lower(), (None, 0))
+        return max(s["_ult"], u or "")
+    viejos.sort(key=lambda s: (ult_real(s), s["_n"]), reverse=True)
     for s in viejos:
         if s["cliente_id"] not in integrados:
             if cupo <= 0: continue
@@ -6685,6 +6830,60 @@ def pack_entregar(request: Request, pid: int, fecha: str = Form(""), cuantos: st
     con.commit(); return RedirectResponse(volver or "/prepagados", status_code=303)
 
 
+def cobro_de_entrega(con, oid, fecha):
+    """El delivery que se cobró al marcar entregado un repuesto del pack: entra a la orden ese mismo día."""
+    return con.execute("""SELECT * FROM orden_lineas WHERE orden_id=? AND extra_en=? AND nombre IN ('Delivery entrega de pack', 'Diferencia de delivery · entrega de pack')
+                          ORDER BY id DESC LIMIT 1""", (oid, (fecha or "")[:10])).fetchone()
+
+
+def deshacer_entrega_pack(con, pid, uid, quitar_cobro=True):
+    """Un repuesto del pack se marcó entregado por error (Cristina, 30 nov: el 3º de Iliana Velasquez no lo llevó Ingrid).
+    Se borra la última entrega y vuelve a quedar programada para ese día, con el mismo tipo y despachador. Al despachador se le
+    quita ese viaje si todavía no se le pagó. El delivery que se cobró con la entrega se quita si quitar_cobro; si no, queda
+    como ya pagado para que no se cobre dos veces."""
+    k = con.execute("SELECT * FROM packs WHERE id=?", (pid,)).fetchone()
+    e = con.execute("SELECT * FROM entregas_repuesto WHERE pack_id=? ORDER BY id DESC LIMIT 1", (pid,)).fetchone()
+    if not k or not e: return False
+    oid = k["orden_id"]; fecha = e["fecha"][:10]
+    n = (k["entregadas_inicio"] or 0) + con.execute("SELECT COUNT(*) FROM entregas_repuesto WHERE pack_id=?", (pid,)).fetchone()[0]
+    con.execute("DELETE FROM entregas_repuesto WHERE id=?", (e["id"],))
+    partes = [f"Se deshizo la entrega del repuesto {n} de {k['unidades']} (se marcó por error)"]
+    v = con.execute("SELECT * FROM viajes_despachador WHERE pack_id=? AND tipo='retiro' AND fecha=? ORDER BY id DESC LIMIT 1", (pid, fecha)).fetchone()
+    monto_viaje = v["monto"] if v else 0
+    if v and not v["pagado"]:
+        con.execute("DELETE FROM viajes_despachador WHERE id=?", (v["id"],)); partes.append(f"a {v['despachador']} ya no se le debe ese viaje ({fmt_usd(v['monto'])})")
+    elif v: partes.append(f"a {v['despachador']} ya se le pagó ese viaje ({fmt_usd(v['monto'])}): descontárselo en el próximo pago")
+    l = cobro_de_entrega(con, oid, fecha) if oid else None
+    if l and quitar_cobro:
+        m = l["total"] or 0
+        con.execute("DELETE FROM orden_lineas WHERE id=?", (l["id"],))
+        con.execute("UPDATE ordenes SET subtotal=MAX(COALESCE(subtotal,0)-?,0), total=MAX(COALESCE(total,0)-?,0) WHERE id=?", (m, m, oid))
+        pg = con.execute("SELECT id FROM pagos WHERE orden_id=? AND ABS(monto_usd-?)<0.01 AND substr(fecha,1,10)=? AND COALESCE(forma,'')=COALESCE(?,'') ORDER BY id DESC LIMIT 1",
+                         (oid, m, fecha, l["forma_pago"])).fetchone()
+        if pg: con.execute("DELETE FROM pagos WHERE id=?", (pg["id"],))
+        pagado = con.execute("SELECT COALESCE(SUM(monto_usd),0) FROM pagos WHERE orden_id=? AND estado='confirmado'", (oid,)).fetchone()[0]
+        t = con.execute("SELECT total FROM ordenes WHERE id=?", (oid,)).fetchone()[0]
+        con.execute("UPDATE ordenes SET estado_pago=? WHERE id=? AND estado_pago NOT IN ('por_cobrar','reembolsada')", (estado_pago_de(pagado, t), oid))
+        fijar_fecha_pago(con, oid)
+        partes.append(f"se quitó el cobro «{l['nombre']}» de {fmt_usd(m)}" + (f" · {l['forma_pago']}" if l["forma_pago"] else ""))
+    elif l: partes.append(f"el delivery de {fmt_usd(l['total'] or 0)} queda pagado para cuando se lleve")
+    deliv = e["tipo_entrega"] in ("delivery", "delivery_fuera")
+    con.execute("""UPDATE packs SET estado='activo', en_ruta=0, fecha_programada=?, tipo_programado=?, despachador_programado=?,
+                   delivery_programado=?, delivery_pagado=? WHERE id=?""",
+                (fecha, e["tipo_entrega"], e["despachador"], (monto_viaje or (l["total"] if l else 0) or None) if deliv else None,
+                 (1 if l and not quitar_cobro else None) if deliv else None, pid))
+    f = fmt_fecha(fecha); partes.append(f"vuelve a quedar programada para {f if f in ('hoy', 'mañana') else 'el ' + f}")
+    if oid: registrar(con, oid, uid, "estado", " · ".join(partes))
+    return True
+
+
+@app.post("/packs/{pid}/deshacer-entrega")
+def pack_deshacer_entrega(request: Request, pid: int, quitar_cobro: str = Form(""), volver: str = Form(""), con=Depends(db)):
+    if "editar_entrega" not in PERMISOS[rol_de(request)]: return RedirectResponse(volver_seguro(volver) or "/packs", status_code=303)
+    if deshacer_entrega_pack(con, pid, uid_de(request), quitar_cobro=quitar_cobro == "1"): con.commit()
+    return RedirectResponse(volver_seguro(volver) or "/packs", status_code=303)
+
+
 def reprogramar_retiro(con, tipo, rid, fecha, uid):
     """Un retiro de pack o un prepagado que todavía no salió pasa a otro día. Lo demás (despachador, delivery, dirección) queda igual."""
     tabla = "packs" if tipo == "pack" else "repuestos_prepagados"
@@ -6805,6 +7004,21 @@ def pack_no_recibio(request: Request, pid: int, fue: str = Form(""), motivo: str
     if rol_de(request) not in ("admin", "logistica"): return RedirectResponse("/operaciones", status_code=303)
     retiro_no_recibio(con, "pack", pid, uid_de(request), fue, motivo, fecha); con.commit()
     return RedirectResponse(volver or "/operaciones", status_code=303)
+
+
+@app.post("/prepagados/{rid}/desprogramar")
+def prepagado_desprogramar(request: Request, rid: int, volver: str = Form(""), con=Depends(db)):
+    """Se agendó un repuesto prepagado y el cliente al final no puede recibir (Cristina, 1 dic): sale de Operaciones
+    y vuelve a 'sin programar'. Si el delivery ya se había cobrado, eso no se borra: queda para la próxima vez."""
+    if "reprogramar" not in PERMISOS[rol_de(request)]: return RedirectResponse("/operaciones", status_code=303)
+    k = con.execute("SELECT orden_id, delivery_pagado FROM repuestos_prepagados WHERE id=? AND entregado_en IS NULL", (rid,)).fetchone()
+    if k:
+        con.execute("UPDATE repuestos_prepagados SET en_ruta=0, fecha_programada=NULL, tipo_entrega=NULL, despachador=NULL, agencia=NULL, envio=NULL" +
+                    ("" if k["delivery_pagado"] else ", delivery=0") + " WHERE id=?", (rid,))
+        con.execute("DELETE FROM cargas_taller WHERE prepagado_id=? AND listo_en IS NULL", (rid,))
+        if k["orden_id"]: registrar(con, k["orden_id"], uid_de(request), "estado", "Se quitó la entrega del repuesto: queda sin programar")
+        con.commit()
+    return RedirectResponse(volver_seguro(volver) or "/operaciones", status_code=303)
 
 
 @app.post("/prepagados/{rid}/no-recibio")
@@ -7522,6 +7736,66 @@ def resumen_despachador(con, nombre, hoy):
     return r | {"zonas": zonas, "ultimo_pago": ult}
 
 
+def clave_ruta(f):
+    """Cómo se llama una entrega de la ruta del despachador: 'orden:12', 'pack:3' o 'prep:7'."""
+    return f"{f.get('kind') or 'orden'}:{f.get('id') or f.get('rid')}"
+
+def clave_paquete(o):
+    """Un paquete de un viaje a la agencia: su pack o su pedido."""
+    return f"pack:{o['pack_id']}" if o.get("pack_id") else f"orden:{o['id']}"
+
+NUEVO_HORAS = 1   # la etiqueta 'Nuevo' se queda un rato después de verla, por si recarga la página
+
+def pedidos_nuevos(con, nombre, items, guardar=True, sin_avisar=()):
+    """Lo que el despachador todavía no había visto en Mis entregas (Cristina, 2 dic): sale con 'Nuevo' y arriba
+    'tienes pedidos nuevos'. La primera vez que entra no se le marca nada (todo lo que ya tenía no es nuevo).
+    Cuando la que mira es Cristina ('ver como'), no cuenta como visto."""
+    vistos = {r["item"]: (r["visto_en"] if r["nuevo"] else "") for r in con.execute("SELECT item, visto_en, nuevo FROM vistos_despachador WHERE despachador=?", (nombre,))}
+    ahora = datetime.datetime.now(); limite = (ahora - datetime.timedelta(hours=NUEVO_HORAS)).isoformat(" ", "seconds")
+    primera = not vistos
+    sin_ver = [x for x in dict.fromkeys(items) if x not in vistos]
+    if primera: sin_ver.append("")   # la marca de que ya entró una vez, aunque ese día no tuviera nada
+    callados = [x for x in dict.fromkeys(sin_avisar) if x not in vistos and x not in sin_ver]
+    if guardar and (sin_ver or callados):
+        con.executemany("INSERT OR IGNORE INTO vistos_despachador (despachador, item, visto_en, nuevo) VALUES (?,?,?,?)",
+                        [(nombre, x, ahora.isoformat(" ", "seconds"), 0 if primera else 1) for x in sin_ver] +
+                        [(nombre, x, ahora.isoformat(" ", "seconds"), 0) for x in callados])
+        con.commit()
+    if primera: return set(), 0
+    nuevos = {x for x in sin_ver if x} | {x for x in items if x in vistos and vistos[x] > limite}
+    return nuevos, len(nuevos)   # el aviso cuenta lo mismo que tiene la etiqueta
+
+
+def hora_corta(v):
+    """'15:30' → '3:30 pm'."""
+    h, m = (int(x) for x in v.split(":")); return f"{h % 12 or 12}:{m:02d} {'pm' if h >= 12 else 'am'}"
+
+def horas_avisadas(con, pares):
+    """Lo que cada despachador ya le dijo al cliente: {item: {desde, hasta, txt, despachador}} para (item, día)."""
+    out = {}
+    for item, para in pares:
+        r = con.execute("SELECT desde, hasta, despachador FROM horas_avisadas WHERE item=? AND para=?", (item, para)).fetchone()
+        if r: out[item] = dict(desde=r["desde"], hasta=r["hasta"], despachador=r["despachador"],
+                               txt=hora_corta(r["desde"]) if r["desde"] == r["hasta"] else f"{hora_corta(r['desde'])} – {hora_corta(r['hasta'])}")
+    return out
+
+
+@app.post("/mis-entregas/hora")
+def mis_entregas_hora(request: Request, item: str = Form(""), para: str = Form(""), desde: str = Form(""), hasta: str = Form(""), quien: str = Form(""), con=Depends(db)):
+    """El despachador le mandó al cliente la hora estimada: queda anotada para verla al volver (y cambiarla) y para Cristina."""
+    u = quien_es(request); nombre = (u or {}).get("despachador")
+    if not u or u["rol"] == "admin":   # Cristina viendo como él
+        nombre = (quien or request.cookies.get("ver_desp") or "").strip()
+    if rol_de(request) not in ("despachador", "admin") or nombre not in DESPACHADORES: return JSONResponse({"ok": False}, status_code=403)
+    if not re.fullmatch(r"\d{2}:\d{2}", desde or "") or not re.fullmatch(r"\d{2}:\d{2}", hasta or "") or hasta < desde: return JSONResponse({"ok": False}, status_code=400)
+    if item not in {clave_ruta(f) for f in ruta_despachador(con, nombre, para)}: return JSONResponse({"ok": False}, status_code=403)   # solo lo suyo de ese día
+    con.execute("""INSERT INTO horas_avisadas (item, para, desde, hasta, despachador, avisado_en) VALUES (?,?,?,?,?,datetime('now','localtime'))
+                   ON CONFLICT(item, para) DO UPDATE SET desde=excluded.desde, hasta=excluded.hasta, despachador=excluded.despachador, avisado_en=excluded.avisado_en""",
+                (item, para, desde, hasta, nombre))
+    con.commit()
+    return JSONResponse({"ok": True, "txt": horas_avisadas(con, [(item, para)])[item]["txt"]})
+
+
 @app.get("/mis-entregas", response_class=HTMLResponse)
 def mis_entregas(request: Request, con=Depends(db)):
     """La pantalla del despachador: lo que le toca hoy, lo que se le debe y lo que ha entregado.
@@ -7574,7 +7848,16 @@ def mis_entregas(request: Request, con=Depends(db)):
     viajes_manana = [v for v in viajes_pend if (v["fecha"] or "")[:10] == manana]
     viajes_pend = [v for v in viajes_pend if (v["fecha"] or "")[:10] <= hoy.isoformat()]
     en_caja = round(sum(p["monto_usd"] or 0 for p in efectivo_que_tiene(con, nombre)), 2) if nombre else 0   # efectivo de Decopet que tiene y debe entregar
-    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, viendo=viendo, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
+    # 'Nuevo pedido' solo en lo de hoy (Cristina, 3 dic): lo de mañana se anota como visto sin avisar, para no confundir,
+    # y de lo de hoy, solo lo que se montó o se le pasó hoy: lo que se cargó ayer para hoy tampoco es nuevo
+    items = [clave_ruta(f) for f in ruta] + [clave_paquete(o) for v in viajes_pend for o in v["paquetes"]]
+    subido_hoy = {f"orden:{r[0]}" for r in con.execute("""SELECT id FROM ordenes WHERE substr(creado_en,1,10)=?
+                     UNION SELECT orden_id FROM historial WHERE accion='entrega' AND substr(creado_en,1,10)=?""", (hoy.isoformat(), hoy.isoformat()))}
+    de_hoy = [x for x in items if not x.startswith("orden:") or x in subido_hoy]
+    de_manana = [x for x in items if x not in de_hoy] + [clave_ruta(f) for f in ruta_manana] + [clave_paquete(o) for v in viajes_manana for o in v["paquetes"]]
+    nuevos, n_nuevos = pedidos_nuevos(con, nombre, de_hoy, guardar=not viendo, sin_avisar=de_manana)
+    horas = horas_avisadas(con, [(clave_ruta(f), hoy.isoformat()) for f in ruta]); horas_m = horas_avisadas(con, [(clave_ruta(f), manana) for f in ruta_manana])
+    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, horas=horas, horas_m=horas_m, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
                   ruta_cobrar=sum(f["cobrar"] + sum(t["saldo"] for t in f.get("tambien_cobrar") or []) for f in ruta),
                   hist=hist_todo, pagos=pagos, hoy_iso=hoy.isoformat(), manana_iso=manana, viajes_pend=viajes_pend, tarifas_dil=tarifas_diligencia(con),
                   ganado_mes=round(sum(h["pago"] for h in hist if h["estado"] == "entregada" and (h["fecha"] or "")[:7] == mes), 2),
@@ -7842,7 +8125,7 @@ def viajes_por_llevar(con, nombre):
         v["paquetes"] = []
         for o in con.execute("""SELECT o.id, o.numero, o.ciudad, o.direccion, o.modalidad_envio, NULLIF(TRIM(o.guia),'') guia, o.a_domicilio, o.canal, COALESCE(o.requiere_factura,0) requiere_factura, NULLIF(TRIM(o.receptor_nombre),'') recibe, NULLIF(TRIM(o.receptor_telefono),'') recibe_tel,
                                 o.receptor_cedula, NULLIF(TRIM(o.receptor_correo),'') receptor_correo,
-                                c.nombre, c.cedula, c.telefono, NULLIF(TRIM(c.correo),'') correo, NULLIF(TRIM(c.ciudad),'') cliente_ciudad FROM ordenes o JOIN clientes c ON c.id=o.cliente_id WHERE o.viaje_id=? ORDER BY o.id""", (v["id"],)):
+                                c.nombre, c.cedula, c.telefono, NULLIF(TRIM(c.correo),'') correo, NULLIF(TRIM(c.ciudad),'') cliente_ciudad FROM ordenes o JOIN clientes c ON c.id=o.cliente_id WHERE o.viaje_id=? AND o.estado IN ('pendiente','en_ruta') ORDER BY o.id""", (v["id"],)):
             o = quien_retira(dict(o))
             if o["a_domicilio"]: o["direccion"] = "🚪 A DOMICILIO: " + (o["direccion"] or o["ciudad"] or "falta la dirección")   # la agencia lo lleva a la puerta
             o["lleva"] = lo_que_lleva(con, o["id"], lambda ya, n, t: f"{ya + 1}/{t}" if n <= 1 else f"{ya + 1}-{ya + n}/{t}")[0]
@@ -7857,7 +8140,8 @@ def viajes_por_llevar(con, nombre):
             dest = destino_pack(k)[1]
             o = quien_retira(o) | {"id": None, "pack_id": k["id"], "numero": k["orden"] or "", "ciudad": dest, "direccion": dest, "lleva": f"{lleva_pack(k, con)} · {repuesto_de_pack(k)[1]}"}
             v["paquetes"].append(o)
-    return viajes
+        v["pedidos"] = len(v["paquetes"])   # lo que ya se entregó (Gladys, 30 nov) no sale como 'por llevar'
+    return [v for v in viajes if v["paquetes"]]
 
 
 def ruta_despachador(con, nombre, hoy):

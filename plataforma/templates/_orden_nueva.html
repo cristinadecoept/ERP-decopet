@@ -87,7 +87,7 @@
 <script>
 var PR={{ productos|map(attribute='id')|list|tojson }},PN={{ productos|map(attribute='nombre')|list|tojson }},PP={{ productos|map(attribute='precio')|list|tojson }},P2={{ productos|map(attribute='precio_par')|list|tojson }},PD={{ productos|map(attribute='precio_divisas')|list|tojson }},FORMAS_DIV={{ formas_div|tojson }},
  PC={{ productos|map(attribute='requiere_color')|list|tojson }},PM={{ productos|map(attribute='permite_malla')|list|tojson }},PZ={{ productos|map(attribute='permite_personalizacion')|list|tojson }},PS={{ productos|map(attribute='sku')|list|tojson }},PF={{ productos|map(attribute='foto')|map('mini', 160)|list|tojson }},PFR={{ productos|map(attribute='foto_rosado')|map('mini', 160)|list|tojson }};
-var OP_PERSO={{ opciones['OPC-PERSO'].precio }},OP_MALLA={{ opciones['OPC-MALLA'].precio }};var TASA={{ tasa.valor }};var FORMAS={{ FORMAS_COBRO|tojson }};
+var OP_PERSO={{ opciones['OPC-PERSO'].precio }},OP_MALLA={{ opciones['OPC-MALLA'].precio }};var TASA={{ tasa.valor or 0 }};var FORMAS={{ FORMAS_COBRO|tojson }};
 function abrirPicker(){document.getElementById('picker').hidden=!document.getElementById('picker').hidden;}
 function agregar(i){document.getElementById('picker').hidden=true;const d=document.createElement('div');d.className='no-linea';d.dataset.i=i;
  let ops='';
@@ -188,6 +188,9 @@ var APODOS=[[/\b(frente (a|al|de)|cerca de|al lado de|diagonal (a|al))\b[^.,;]*/
  [/\bsta\.?\s/g,'santa '],[/\bsanta fe de chuao\b/g,'chuao']];
 function zonaDeTexto(t){let x=sinAcento(t);if(!x)return null;APODOS.forEach(([r,v])=>{x=x.replace(r,v)});if(!ZONAS)ZONAS=[...document.getElementById('zona-sel').options].slice(1).map(o=>o.cloneNode(true));   // la zona de Tarifas que nombra lo escrito (una sola)
  const igual=ZONAS.find(o=>sinAcento(o.value)===x);if(igual)return igual;
+ // "Urbanización Miranda, calle el bosque": la zona es la urbanización, no el nombre de la calle (Cristina, 4 dic: #9433 salía El Bosque)
+ const sinArt=v=>v.replace(/^(la|el|los|las) /,''),u=x.match(/\burb(?:anizacion)?\.?\s+([^,;.]+)/);
+ if(u){const s=sinArt(u[1].trim()),z=ZONAS.find(o=>{const v=sinArt(sinAcento(o.value));return v===s||s.startsWith(v+' ');});if(z)return z;}
  let hits=ZONAS.filter(o=>new RegExp('(^|[^a-z])'+sinAcento(o.value).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'($|[^a-z])').test(x));
  hits=hits.filter(o=>!hits.some(h=>h!==o&&sinAcento(h.value).includes(sinAcento(o.value))));if(hits.length===1)return hits[0];
  // nombra varias zonas (Santa Fe de Chuao): si todas cuestan lo mismo, ese precio; la zona no se guarda porque no se sabe cuál es
