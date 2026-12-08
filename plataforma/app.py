@@ -1157,6 +1157,11 @@ def render(request, nombre, **ctx):
     try:   # razas: la lista fija + las que ya tienen las mascotas guardadas (American Bully, Goldendoodle…)
         con = sqlite3.connect(DB); ctx["razas"] = razas_lista(con); con.close()
     except sqlite3.Error: ctx["razas"] = RAZAS
+    if rol == "retiros":   # cuántas facturas le faltan a Victor: sale al lado de 'Facturas' en su menú
+        try:
+            con = sqlite3.connect(DB); ctx["n_facturas"] = con.execute("""SELECT COUNT(*) FROM ordenes WHERE estado!='cancelada'
+                AND (requiere_factura=1 OR canal='cashea') AND COALESCE(factura_hecha,0)=0""").fetchone()[0]; con.close()
+        except sqlite3.Error: ctx["n_facturas"] = 0
     if rol in ("admin", "logistica", "taller") and "casos_abiertos" not in ctx:
         try:
             con = sqlite3.connect(DB); ctx["casos_abiertos"] = con.execute("SELECT COUNT(*) FROM danados WHERE estado IN ('pendiente','reparando')").fetchone()[0]; con.close()
@@ -8042,12 +8047,22 @@ def retiros(request: Request, con=Depends(db)):
     if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
     hoy = datetime.date.today()
     filas = retiros_semana(con, hoy); llegan = llegadas_semana(con, hoy)
-    dias = {}
-    for f in filas: dias.setdefault(dia_retiro(f["fecha"], hoy), []).append(f)
-    lleg = {}
-    for l in llegan: lleg.setdefault(dia_retiro(l["fecha"], hoy), []).append(l)
-    return render(request, "retiros.html", seccion="retiros", dias=dias, llegan=lleg, hoy=hoy,
-                  facturas=facturas_por_hacer(con), tasas=tasas_bcv(con))
+    # un botón por día (Cristina, 9 dic): Victor toca 'Mañana' y ve qué llega y quién viene ese día, no una lista corrida
+    semana = []
+    atrasados = [f for f in filas if f["fecha"] < hoy.isoformat()]
+    if atrasados: semana.append({"clave": "atrasado", "nombre": "Atrasado", "corto": "Atrasado", "llegan": [], "retiros": atrasados})
+    for i in range(7):
+        d = (hoy + datetime.timedelta(days=i)).isoformat(); nom = dia_retiro(d, hoy)
+        semana.append({"clave": d, "nombre": nom, "corto": nom if i < 2 else f"{DIAS[(hoy + datetime.timedelta(days=i)).weekday()][:3]} {d[8:].lstrip('0')}",
+                       "llegan": [l for l in llegan if l["fecha"][:10] == d], "retiros": [f for f in filas if f["fecha"] == d]})
+    return render(request, "retiros.html", seccion="retiros", semana=semana)
+
+
+@app.get("/retiros/facturas", response_class=HTMLResponse)
+def retiros_facturas(request: Request, con=Depends(db)):
+    """Las facturas fiscales que Victor tiene que hacer, en su propia pantalla (Cristina, 9 dic: más fácil para él)."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    return render(request, "retiros_facturas.html", seccion="facturas", facturas=facturas_por_hacer(con), tasas=tasas_bcv(con))
 
 
 @app.post("/retiros/factura/{oid}")
@@ -8055,14 +8070,14 @@ def retiro_factura(request: Request, oid: int, numero: str = Form(""), fecha: st
     """Victor anota el número y el día de una factura que hizo; a Cristina le queda la orden con la factura hecha."""
     if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
     num = (numero or "").strip()
-    if not num or not any(f["id"] == oid for f in facturas_por_hacer(con)): return RedirectResponse("/retiros", status_code=303)
+    if not num or not any(f["id"] == oid for f in facturas_por_hacer(con)): return RedirectResponse("/retiros/facturas", status_code=303)
     try: dia = datetime.date.fromisoformat(fecha).isoformat()
     except ValueError: dia = datetime.date.today().isoformat()
     uid = uid_de(request)
     con.execute("UPDATE ordenes SET factura_hecha=1, factura_numero=?, factura_fecha=?, factura_por=? WHERE id=?", (num, dia, uid, oid))
     registrar(con, oid, uid, "factura", f"Factura fiscal hecha · N° {num}")
     con.commit()
-    return RedirectResponse("/retiros?ok=1", status_code=303)
+    return RedirectResponse("/retiros/facturas?ok=1", status_code=303)
 
 
 @app.post("/retiros/{kind}/{rid}/retiro")

@@ -2,42 +2,15 @@
 <div class="fila-titulo"><div><h1>Retiros</h1></div></div>
 {% if request.query_params.get('ok') %}<div class="cf-ok">Listo, anotado.</div>{% endif %}
 
-{% if llegan %}<div class="tarjeta rt-llega">
- <h3>Llega esta semana</h3>
- {% for dia, ls in llegan.items() %}<div class="rt-lin"><b>{{ dia }}</b> · {% for l in ls %}{{ l.faltan }}× {{ l.nombre }}{% if l.responsable %} <span class="mini">({{ l.responsable }})</span>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</div>{% endfor %}
-</div>{% endif %}
+<div class="segm rt-dias">{% for d in semana %}{% set n = d.llegan|length + d.retiros|length %}<a href="#{{ d.clave }}" data-d="{{ d.clave }}" class="{{ 'act' if d.clave == hoy }}{{ ' rt-atras' if d.clave == 'atrasado' }}">{{ d.corto }}{% if n %} <span>{{ n }}</span>{% endif %}</a>{% endfor %}</div>
 
-{% if facturas %}<div class="tarjeta rt-dia">
- <h3>Facturas por hacer</h3>
- {% for o in facturas %}<div class="rt-it">
-  <div class="rt-q"><b>{{ o.quien }}</b> <span class="mini">· {{ o.numero }} · {{ o.fecha|fecha }}{% if o.canal == 'cashea' %} · Cashea{% endif %}</span></div>
-  <div class="mini">{{ o.cedula or 'Falta la C.I. o RIF' }} · {{ o.telefono or 'sin teléfono' }} · {{ o.correo or 'sin correo' }}</div>
-  {% for l in o.lineas %}<div class="rt-fl"><span>{{ l.cantidad|cant }}× {{ l.nombre }}</span><span>{{ l.total|usd }}</span></div>{% endfor %}
-  {% if o.descuento %}<div class="rt-fl"><span>Descuento</span><span>−{{ o.descuento|usd }}</span></div>{% endif %}
-  {% if o.delivery %}<div class="rt-fl"><span>Delivery</span><span>{{ o.delivery|usd }}</span></div>{% endif %}
-  {% if o.iva %}<div class="rt-fl"><span>IVA</span><span>{{ o.iva|usd }}</span></div>{% endif %}
-  <div class="rt-fl rt-tot"><span>Total</span><span>{{ o.total|usd }}</span></div>
-  <div class="rt-fl"><span class="mini rt-tasa"></span><b class="rt-bs" data-usd="{{ o.total }}"></b></div>
-  <form method="post" action="/retiros/factura/{{ o.id }}" class="rt-f">
-   <input name="numero" placeholder="N° de factura" required autocomplete="off" style="width:150px">
-   <input type="date" name="fecha" value="{{ hoy }}" max="{{ hoy }}" class="rt-fdia" style="width:auto">
-   <button class="btn chico">Listo</button>
-  </form>
+{% for d in semana %}<div class="rt-panel" data-d="{{ d.clave }}" {{ 'hidden' if d.clave != hoy }}>
+ {% for l in d.llegan %}<div class="tarjeta rt-dia rt-llega-it">
+  <div class="rt-q">🌱 Llega <b>{{ l.faltan|cant }}× {{ l.nombre }}</b></div>
+  {% if l.responsable %}<div class="mini">{{ l.responsable }}</div>{% endif %}
  </div>{% endfor %}
-</div>
-<script>
-(function(){const T={{ tasas|tojson }};
- function tasa(d){for(const [f,v] of T){if(f>=d)return [f,v]}return T.length?T[T.length-1]:null}
- function poner(it){const d=it.querySelector('.rt-fdia').value,b=it.querySelector('.rt-bs'),t=tasa(d);
-  if(!t){b.textContent='';it.querySelector('.rt-tasa').textContent='';return}
-  b.textContent='Bs '+(b.dataset.usd*t[1]).toLocaleString('es-VE',{minimumFractionDigits:2,maximumFractionDigits:2});it.querySelector('.rt-tasa').textContent='tasa '+t[1].toLocaleString('es-VE',{minimumFractionDigits:2})}
- document.querySelectorAll('.rt-it').forEach(it=>{const i=it.querySelector('.rt-fdia');if(i){poner(it);i.addEventListener('change',()=>poner(it))}});})();
-</script>{% endif %}
-
-{% if not dias %}<div class="vacio">Nadie viene a retirar esta semana.</div>{% endif %}
-{% for dia, fs in dias.items() %}<div class="tarjeta rt-dia">
- <h3 class="{{ 'rt-atras' if dia == 'Atrasado' }}">{{ dia }}</h3>
- {% for f in fs %}<div class="rt-it">
+ {% for f in d.retiros %}<div class="tarjeta rt-dia rt-it">
+  {% if d.clave == 'atrasado' %}<div class="mini rt-atras">Era para el {{ f.fecha|fecha }}</div>{% endif %}
   <div class="rt-q"><b>{{ f.quien }}</b>{% if f.telefono %} · <a href="{{ f.telefono|wa_api }}" target="_blank" rel="noreferrer">{{ f.telefono }}</a>{% endif %}</div>
   {% if f.recibe %}<div class="mini">Retira {{ f.recibe }}{% if f.recibe_ced %} · C.I. {{ f.recibe_ced }}{% endif %}{% if f.recibe_tel %} · {{ f.recibe_tel }}{% endif %}</div>{% endif %}
   <div class="rt-lleva">{{ f.que_lleva }}</div>
@@ -48,5 +21,12 @@
    <button class="btn chico">Ya retiró</button>
   </form>
  </div>{% endfor %}
+ {% if not d.llegan and not d.retiros %}<div class="vacio">Nada para {{ 'hoy' if d.nombre == 'Hoy' else ('mañana' if d.nombre == 'Mañana' else 'el ' ~ d.nombre) }}.</div>{% endif %}
 </div>{% endfor %}
+<script>
+(function(){const bs=document.querySelectorAll('.rt-dias a'),ps=document.querySelectorAll('.rt-panel');
+ function ver(k){bs.forEach(b=>b.classList.toggle('act',b.dataset.d===k));ps.forEach(p=>p.hidden=p.dataset.d!==k);}
+ bs.forEach(b=>b.addEventListener('click',e=>{e.preventDefault();ver(b.dataset.d);history.replaceState(null,'','#'+b.dataset.d);}));
+ const h=location.hash.slice(1);if(h&&[...bs].some(b=>b.dataset.d===h))ver(h);})();
+</script>
 {% endblock %}

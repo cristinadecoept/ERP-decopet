@@ -4945,6 +4945,10 @@ def _():
         assert "Pedro Efectivo" in t, "el que paga en efectivo sale aunque sea entre semana"
         assert "Laura Pagomovil" in t and "Sabina Finde" in t, "los de fin de semana salen todos"
         assert "Rosa Pagada" not in t, "un pick-up ya pagado entre semana lo entrega el taller, no Victor"
+        import re as _re
+        assert t.count('class="rt-panel"') >= 7 and f'data-d="{h}" class="act' in t, "un botón por día, y arranca en hoy"
+        panel = lambda d: _re.search(r'<div class="rt-panel" data-d="' + d + r'".*?(?=<div class="rt-panel"|<script>)', t, _re.S).group(0)
+        assert "Laura Pagomovil" in panel(finde.isoformat()) and "Rampa de finde" in panel(finde.isoformat()), "cada día muestra lo suyo"
         assert "Dario Delivery" not in t, "un delivery no es un retiro"
         assert "Lejana Mes" not in t, "solo la semana"
         assert "$24.00" in t and t.count("en efectivo") == 1, "solo se cobra lo que es en efectivo"
@@ -4993,8 +4997,12 @@ def _():
         o2 = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,origen_excel,requiere_factura) VALUES ('#F2',?,'cancelada','pagada',24,'pickup',0,1)", (cid,)).lastrowid
         con.execute("INSERT OR REPLACE INTO tasas (fecha_valor,valor,fuente) VALUES (?,100,'BCV')", (datetime.date.today().isoformat(),))
         con.commit()
-        sesion_de(c, "retiros"); t = c.get("/retiros").text
-        assert "Facturas por hacer" in t and "#F1" in t and "#F2" not in t, "solo las que faltan, sin las canceladas"
+        sesion_de(c, "retiros")
+        r_ = c.get("/retiros").text
+        assert 'href="/retiros/facturas"' in r_ and "#F1" not in r_, "las facturas tienen su propia opción en el menú, no van en Retiros"
+        t = c.get("/retiros/facturas").text
+        assert "<h1>Facturas</h1>" in t and "#F1" in t and "#F2" not in t, "solo las que faltan, sin las canceladas"
+        assert 'class="nav-n"' in t, "el menú dice cuántas faltan"
         assert "V-12345678" in t and "fabi@x.com" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
         assert "$29.00" in t and "Delivery" in t, "el total y el delivery"
         assert '["' + datetime.date.today().isoformat() + '", 100.0]' in t, "la tasa para pasar a bolívares"
@@ -5005,7 +5013,7 @@ def _():
         r = con.execute("SELECT factura_hecha, factura_numero, factura_fecha, factura_por FROM ordenes WHERE id=?", (o1,)).fetchone()
         uid_v = con.execute("SELECT id FROM usuarios WHERE rol='retiros'").fetchone()[0]
         assert tuple(r) == (1, "00012", ayer, uid_v), tuple(r)
-        assert f"/retiros/factura/{o1}" not in c.get("/retiros").text, "la hecha ya no sale"
+        assert f"/retiros/factura/{o1}" not in c.get("/retiros/facturas").text, "la hecha ya no sale"
         c.post(f"/retiros/factura/{o2}", data={"numero": "99", "fecha": ""})
         assert con.execute("SELECT factura_hecha FROM ordenes WHERE id=?", (o2,)).fetchone()[0] in (0, None), "no marca lo que no está en su lista"
         sesion_de(c, "admin"); assert "00012" in c.get(f"/ordenes/{o1}/panel").text, "a Cristina le sale hecha con su número"
