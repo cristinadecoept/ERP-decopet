@@ -175,6 +175,13 @@ CREATE TABLE IF NOT EXISTS compromisos (
 CREATE TABLE IF NOT EXISTS compromisos_pagos (
   id INTEGER PRIMARY KEY, compromiso_id INTEGER NOT NULL REFERENCES compromisos(id) ON DELETE CASCADE, vence TEXT NOT NULL, gasto_id INTEGER REFERENCES gastos(id),
   pagado_en TEXT DEFAULT (datetime('now','localtime')), UNIQUE(compromiso_id, vence));
+-- Victor elige cómo cobrar su alquiler (Cristina, 9 dic): por Zelle queda pagado al tocar; por Pago Móvil le avisa a
+-- Cristina, que lo paga en Pagos recurrentes. Una fila por mes; sirve también para avisarle a Cristina.
+CREATE TABLE IF NOT EXISTS cobros_avisos (
+  id INTEGER PRIMARY KEY, compromiso_id INTEGER NOT NULL REFERENCES compromisos(id) ON DELETE CASCADE, vence TEXT NOT NULL,
+  forma TEXT NOT NULL,          -- zelle | pago_movil
+  monto_usd REAL, usuario_id INTEGER REFERENCES usuarios(id), creado_en TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(compromiso_id, vence));
 
 -- Repuestos sueltos que el cliente pagó y dejó para entregar después (no son packs)
 CREATE TABLE IF NOT EXISTS repuestos_prepagados (

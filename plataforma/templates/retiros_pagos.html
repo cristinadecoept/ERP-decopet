@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block titulo %}Tus pagos · Decopet{% endblock %}{% block cuerpo %}
+<div class="fila-titulo"><div><h1>Tus pagos</h1></div></div>
+{% set s = p.sueldo %}{% set a = p.alquiler %}
+{% if not s and not a %}<div class="vacio">No hay pagos anotados.</div>{% endif %}
+<div class="tp">
+{% if s %}<div class="tarjeta tp-it{{ ' tp-ok' if s.estado == 'pagado' }}{{ ' tp-hoy' if s.estado == 'hoy' }}">
+ <div class="tp-tit">💵 Tu pago semanal</div>
+ {% if s.estado == 'pagado' %}<div class="tp-msj">{{ saludo }}, te acaban de pagar <b>${{ '%g'|format(s.monto) }}</b> semanales ✅</div>
+ {% elif s.estado == 'hoy' %}<div class="tp-msj">Hoy te pagan <b>${{ '%g'|format(s.monto) }}</b> semanales</div>
+ {% else %}<div class="tp-msj">Cobras <b>${{ '%g'|format(s.monto) }}</b> todos los {{ s.dia }}{{ '' if s.dia.endswith('s') else 's' }}</div>{% endif %}
+ {% if s.estado != 'hoy' %}<div class="tp-sub">Próximo pago: {{ s.prox|dia }}</div>{% endif %}
+</div>{% endif %}
+{% if a %}<div class="tarjeta tp-it{{ ' tp-ok' if a.estado == 'cobrado' }}">
+ <div class="tp-tit">🏠 Tu alquiler</div>
+ {% if a.estado == 'cobrado' %}<div class="tp-msj">{% if request.query_params.get('ok') == 'zelle' %}¡Listo, cobrado! Acabas de cobrar tu alquiler del mes ✅{% else %}Ya cobraste tu alquiler de {{ a.mes }} ✅{% endif %}</div>
+  <div class="tp-sub">${{ '%g'|format(a.monto) }}{% if a.caja %} · {{ a.caja }}{% endif %}</div>
+ {% elif a.estado == 'esperando' %}<div class="tp-msj">Listo, le avisamos a Cristina. Te paga <b>${{ '%g'|format(a.monto) }}</b> por Pago Móvil{% if a.bs %} (Bs {{ a.bs|bs }}){% endif %} ⏳</div>
+ {% else %}<div class="tp-msj">{{ saludo }}, ¿cómo quieres cobrar tu alquiler?</div>
+  <form method="post" action="/retiros/pagos/alquiler" class="tp-f" onsubmit="return confirm('¿Cobrar tu alquiler por ' + (this.forma.value == 'zelle' ? 'Zelle' : 'Pago Móvil') + '?')">
+   <div class="tp-op">
+    <label><input type="radio" name="forma" value="zelle" required><span>Zelle</span></label>
+    <label><input type="radio" name="forma" value="pago_movil" required><span>Pago Móvil</span></label>
+   </div>
+   <div class="tp-monto" hidden><span>Monto</span><b>${{ '%g'|format(a.monto) }}</b>{% if a.bs %}<small class="tp-bs" hidden>Bs {{ a.bs|bs }} a la tasa BCV de hoy</small>{% endif %}</div>
+   <button class="btn tp-btn" disabled>Cobrar</button>
+  </form>
+ {% endif %}
+</div>{% endif %}
+</div>
+<script>
+document.querySelectorAll('.tp-f').forEach(f=>f.addEventListener('change',()=>{const v=f.forma.value;f.querySelector('.tp-monto').hidden=!v;const b=f.querySelector('.tp-bs');if(b)b.hidden=v!='pago_movil';f.querySelector('.tp-btn').disabled=!v}));
+</script>
+{% endblock %}

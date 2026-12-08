@@ -4962,7 +4962,7 @@ def _():
         assert "$24.00" in t and t.count("en efectivo") == 1, "solo se cobra lo que es en efectivo"
         assert "Falta un pago" in t, "el que debe por otra forma sale avisado, sin monto"
         g = c.get("/retiros/grama").text
-        assert "<h1>Grama</h1>" in g and "Rampa de finde" in g and "Rampa de semana" not in g and "Pedro Efectivo" not in g, "llegadas aparte: grama siempre, Walter solo fin de semana"
+        assert "<h1>Despachos de grama</h1>" in g and "Rampa de finde" in g and "Rampa de semana" not in g and "Pedro Efectivo" not in g, "llegadas aparte: grama siempre, Walter solo fin de semana"
         assert 'href="/retiros/grama"' in t and ">Pick up<" in t
         assert c.get("/retiros/grama").status_code == 200
         # marca que retiró y cobró el efectivo
@@ -5035,6 +5035,67 @@ def _():
         con.close()
 
 
+@prueba("Factura de Cashea: solo el producto (precio por cantidad) y su IVA; nunca el delivery, la personalización ni otro extra")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        pid = con.execute("SELECT id FROM productos WHERE sku='REP-G'").fetchone()[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono,cedula) VALUES ('Carla Cashea','Carla','04141119999','V-1')").lastrowid
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,iva,delivery,total,tipo_entrega,origen_excel,canal)
+                             VALUES ('#CS1',?,'pendiente','pagada',190,30.4,7,227.4,'delivery',0,'cashea')""", (cid,)).lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,extras,total) VALUES (?,?,'Rampa',2,85,20,190)", (oid, pid))
+        con.commit()
+        f = next(x for x in A.facturas_por_hacer(con) if x["id"] == oid)
+        assert f["lineas"][0]["total"] == 170 and f["sub"] == 170, "la línea va sin la personalización"
+        assert f["delivery"] == 0 and f["iva"] == 27.2 and f["total"] == 197.2, (f["delivery"], f["iva"], f["total"])
+        sesion_de(c, "retiros"); t = c.get("/retiros/facturas").text
+        i = t.index("#CS1"); art = t[i:t.index("</article>", i)]
+        assert "Delivery" not in art and "$197.20" in art and "$227.40" not in art
+        con.close()
+
+
+@prueba("Tus pagos (Victor): ve su pago de los viernes y cobra el alquiler; por Zelle queda pagado, por Pago Móvil le avisa a Cristina")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        sesion_de(c, "retiros"); nom = con.execute("SELECT nombre FROM usuarios WHERE rol='retiros'").fetchone()[0]
+        con.execute("DELETE FROM compromisos")
+        sem = con.execute("INSERT INTO compromisos (nombre,categoria,proveedor,monto,moneda,frecuencia,dia) VALUES (?,?,?,35,'USD','semanal',4)", ("Sueldo", "Equipo", nom)).lastrowid
+        alq = con.execute("INSERT INTO compromisos (nombre,categoria,proveedor,monto,moneda,frecuencia,dia) VALUES ('Alquiler Víctor','Servicios',?,100,'USD','inicio_mes',5)", (nom,)).lastrowid
+        con.execute("INSERT OR REPLACE INTO tasas (fecha_valor,valor,fuente) VALUES (?,100,'BCV')", (datetime.date.today().isoformat(),))
+        con.commit()
+        viernes = datetime.date(2026, 12, 11); sabado = datetime.date(2026, 12, 12); martes = datetime.date(2026, 12, 8)
+        assert A.pagos_victor(con, viernes)["sueldo"]["estado"] == "hoy", "el viernes sin pagar: hoy te pagan"
+        assert A.pagos_victor(con, martes)["sueldo"]["estado"] == "proximo"
+        g = con.execute("INSERT INTO gastos (fecha,monto_usd,categoria,cuenta_id) VALUES ('2026-12-11',35,'Equipo',1)").lastrowid
+        con.execute("INSERT INTO compromisos_pagos (compromiso_id,vence,gasto_id) VALUES (?,?,?)", (sem, "2026-12-11", g)); con.commit()
+        assert A.pagos_victor(con, viernes)["sueldo"]["estado"] == "pagado" and A.pagos_victor(con, sabado)["sueldo"]["estado"] == "pagado", "te acaban de pagar"
+        sesion_de(c, "retiros")
+        t = c.get("/retiros/pagos").text
+        assert "<h1>Tus pagos</h1>" in t and 'href="/retiros/pagos"' in t and "cómo quieres cobrar tu alquiler" in t and "Bs 10.000,00" in t
+        # Pago Móvil: no se paga solo, le avisa a Cristina
+        c.post("/retiros/pagos/alquiler", data={"forma": "pago_movil"})
+        v = datetime.date.today().replace(day=1).isoformat()
+        assert not con.execute("SELECT 1 FROM compromisos_pagos WHERE compromiso_id=? AND gasto_id IS NOT NULL", (alq,)).fetchone()
+        assert "le avisamos a Cristina" in c.get("/retiros/pagos").text
+        sesion_de(c, "admin"); assert "Hoy toca pagar el alquiler a" in c.get("/inicio").text
+        c.post(f"/finanzas/recurrentes/{alq}/pagar", data={"vence": v, "monto": "100", "cuenta_id": "5"})
+        assert "Hoy toca pagar el alquiler a" not in c.get("/inicio").text, "ya pagado, el aviso se va"
+        sesion_de(c, "retiros"); assert "Ya cobraste tu alquiler" in c.get("/retiros/pagos").text
+        # Zelle: queda pagado al tocar, sale de Zelle y a Cristina le avisa
+        con.execute("DELETE FROM compromisos_pagos WHERE compromiso_id=?", (alq,)); con.execute("DELETE FROM cobros_avisos"); con.commit()
+        c.post("/retiros/pagos/alquiler", data={"forma": "zelle"})
+        r = con.execute("""SELECT g.monto_usd, cu.nombre FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id JOIN cuentas cu ON cu.id=g.cuenta_id
+                           WHERE cp.compromiso_id=? AND cp.vence=?""", (alq, v)).fetchone()
+        assert r and r[0] == 100 and r[1].startswith("Zelle"), r and tuple(r)
+        assert "Acabas de cobrar tu alquiler del mes" in c.get("/retiros/pagos?ok=zelle").text
+        c.post("/retiros/pagos/alquiler", data={"forma": "zelle"})
+        assert con.execute("SELECT COUNT(*) FROM gastos WHERE descripcion LIKE '%Zelle%'").fetchone()[0] == 1, "no se cobra dos veces"
+        sesion_de(c, "admin"); assert "acaba de cobrar su alquiler por Zelle" in c.get("/inicio").text
+        sesion_de(c, "taller"); c.post("/retiros/pagos/alquiler", data={"forma": "zelle"})
+        con.close()
+
+
 @prueba("Hora avisada: el despachador y Cristina la pueden cambiar sin escribirle al cliente (cuadraron otra por el chat); logística no")
 def _():
     with erp_de_prueba() as c:
@@ -5069,6 +5130,7 @@ def _():
     from urllib.parse import unquote
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("UPDATE ordenes SET guia_enviada='2026-12-01'")   # los envíos al azar de la semilla no cuentan: solo los de esta prueba
         cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Jhoana Guia','Jhoana','04141112255')").lastrowid
         def envio(n, fecha, estado="entregada"):
             return con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,ciudad,fecha_entrega)

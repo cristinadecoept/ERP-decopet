@@ -1309,6 +1309,7 @@ def inicio(request: Request, con=Depends(db)):
         "por_facturar": con.execute("""SELECT COUNT(*) FROM ordenes WHERE estado!='cancelada'
                                         AND (requiere_factura=1 OR canal='cashea') AND COALESCE(factura_hecha,0)=0""").fetchone()[0] if rol == "admin" else 0,
         "guias": len(guias_por_mandar(con)) if rol in ("admin", "logistica") else 0,
+        "cobros": avisos_cobro(con) if rol == "admin" else [],
         # envío nacional que nadie ha llevado a la oficina: se acumulan, no dependen del día prometido
         "por_llevar": con.execute("""SELECT COUNT(*) FROM ordenes WHERE tipo_entrega='nacional' AND viaje_id IS NULL
                                      AND origen_excel=0 AND estado IN ('pendiente','en_ruta') AND """ + HAY_QUE_ENTREGAR("ordenes")).fetchone()[0] + len(packs_por_llevar(con)),
@@ -8051,7 +8052,15 @@ def facturas_por_hacer(con):
         d["lineas"] = [dict(l) for l in con.execute("""SELECT COALESCE(NULLIF(l.nombre,''), p.nombre) nombre, l.cantidad, l.precio, l.total
                        FROM orden_lineas l LEFT JOIN productos p ON p.id=l.producto_id
                        WHERE l.orden_id=? AND COALESCE(p.tipo,'producto')!='opcion' ORDER BY l.id""", (d["id"],))]
-        d["sub"] = round(sum(l["total"] or 0 for l in d["lineas"]), 2)
+        if d["canal"] == "cashea":
+            # Cashea factura solo el producto (Cristina, 9 dic): nunca el delivery, la personalización ni otro extra.
+            # Cada línea va a su precio por la cantidad, y el IVA es el 16% de eso.
+            for l in d["lineas"]: l["total"] = round((l["precio"] or 0) * (l["cantidad"] or 0), 2)
+            d["sub"] = round(sum(l["total"] for l in d["lineas"]), 2)
+            d["iva"] = round(d["sub"] * 0.16, 2); d["delivery"] = 0; d["descuento"] = 0
+            d["total"] = round(d["sub"] + d["iva"], 2)
+        else:
+            d["sub"] = round(sum(l["total"] or 0 for l in d["lineas"]), 2)
         out.append(d)
     return out
 
@@ -8110,6 +8119,95 @@ def retiros_grama(request: Request, con=Depends(db)):
     if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
     hoy = datetime.date.today()
     return render(request, "retiros.html", seccion="grama", modo="grama", semana=semana_victor(con, hoy, llegan=llegadas_semana(con, hoy)))
+
+
+def fmt_bs(v):
+    """1234.5 → '1.234,50' (como se escriben los bolívares)."""
+    return f"{v:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+tpl.env.filters["bs"] = fmt_bs
+
+
+def comps_victor(con):
+    """Los pagos fijos de Victor (sueldo semanal y alquiler), por su nombre en Pagos recurrentes."""
+    u = con.execute("SELECT nombre FROM usuarios WHERE rol='retiros' ORDER BY activo DESC, id LIMIT 1").fetchone()
+    nom = ((u["nombre"] if u else "") or "Víctor").strip()
+    nombres = {nom, nom.split()[0], "Víctor"} if not u else {nom, nom.split()[0]}
+    q = ",".join("?" * len(nombres))
+    return con.execute(f"SELECT * FROM compromisos WHERE activo=1 AND TRIM(COALESCE(proveedor,'')) IN ({q}) ORDER BY id", tuple(nombres)).fetchall()
+
+
+def pagos_victor(con, hoy=None):
+    """Lo que Victor ve en 'Tus pagos' (Cristina, 9 dic): si hoy le pagan, si ya le pagaron la semana, y su alquiler del mes."""
+    hoy = hoy or datetime.date.today(); comps = comps_victor(con)
+    pagado = lambda cid, v: con.execute("""SELECT cp.pagado_en, g.fecha, cu.nombre caja FROM compromisos_pagos cp LEFT JOIN gastos g ON g.id=cp.gasto_id
+                                           LEFT JOIN cuentas cu ON cu.id=g.cuenta_id WHERE cp.compromiso_id=? AND cp.vence=? AND cp.gasto_id IS NOT NULL""",
+                                        (cid, v)).fetchone()
+    out = {"sueldo": None, "alquiler": None}
+    sem = next((c for c in comps if c["frecuencia"] == "semanal"), None)
+    if sem:
+        dia = sem["dia"] if sem["dia"] is not None else 4
+        ult = hoy - datetime.timedelta(days=(hoy.weekday() - dia) % 7)   # el último día de pago (hoy, si toca hoy)
+        ya = pagado(sem["id"], ult.isoformat())
+        estado = "pagado" if ya and (hoy - ult).days <= 2 else ("hoy" if ult == hoy else "proximo")
+        prox = ult + datetime.timedelta(days=7) if ult < hoy or ya else ult
+        out["sueldo"] = {"monto": sem["monto"], "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat()}
+    alq = next((c for c in comps if c["frecuencia"] in ("inicio_mes", "mensual") and "alquiler" in plano(c["nombre"])), None)
+    if alq:
+        ini = hoy.replace(day=1); fin = hoy.replace(day=calendar.monthrange(hoy.year, hoy.month)[1])
+        v = vencimientos(alq, ini, fin); v = (v[0] if v else ini).isoformat()
+        ya = pagado(alq["id"], v)
+        av = con.execute("SELECT * FROM cobros_avisos WHERE compromiso_id=? AND vence=?", (alq["id"], v)).fetchone()
+        tasa = tasa_hoy(con)["valor"] or 0
+        out["alquiler"] = {"id": alq["id"], "vence": v, "monto": alq["monto"], "bs": round((alq["monto"] or 0) * tasa, 2) if tasa else None,
+                           "estado": "cobrado" if ya else ("esperando" if av and av["forma"] == "pago_movil" else "elegir"),
+                           "caja": (ya["caja"] if ya else None), "mes": MESES[hoy.month - 1]}
+    return out
+
+
+def avisos_cobro(con):
+    """Para el inicio de Cristina: Victor pidió el alquiler por Pago Móvil (hay que pagarlo) o lo cobró por Zelle (los últimos 3 días)."""
+    out = []; tasa = tasa_hoy(con)["valor"] or 0
+    for a in con.execute("""SELECT a.*, c.proveedor, c.nombre,
+                            EXISTS(SELECT 1 FROM compromisos_pagos cp WHERE cp.compromiso_id=a.compromiso_id AND cp.vence=a.vence AND cp.gasto_id IS NOT NULL) pagado
+                            FROM cobros_avisos a JOIN compromisos c ON c.id=a.compromiso_id ORDER BY a.id"""):
+        quien = a["proveedor"] or "Víctor"
+        if a["forma"] == "pago_movil" and not a["pagado"]:
+            bs = f" (Bs {fmt_bs(a['monto_usd'] * tasa)})" if tasa and a["monto_usd"] else ""
+            out.append({"txt": f"Hoy toca pagar el alquiler a {quien} por Pago Móvil{bs}", "accion": "pagar", "tono": "nar"})
+        elif a["forma"] == "zelle" and a["creado_en"] >= (datetime.datetime.now() - datetime.timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"):
+            out.append({"txt": f"{quien} acaba de cobrar su alquiler por Zelle (${a['monto_usd']:,.2f})", "accion": "ver", "tono": ""})
+    return out
+
+
+@app.get("/retiros/pagos", response_class=HTMLResponse)
+def retiros_pagos(request: Request, con=Depends(db)):
+    """Tus pagos: el sueldo de los viernes y el alquiler del mes de Victor."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    return render(request, "retiros_pagos.html", seccion="pagos", p=pagos_victor(con), saludo=saludo_victor(request, con))
+
+
+@app.post("/retiros/pagos/alquiler")
+def retiros_cobrar_alquiler(request: Request, forma: str = Form(""), con=Depends(db)):
+    """Victor cobra su alquiler: por Zelle queda pagado y se descuenta de Zelle; por Pago Móvil le avisa a Cristina."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    a = pagos_victor(con)["alquiler"]
+    if not a or a["estado"] != "elegir" or forma not in ("zelle", "pago_movil"): return RedirectResponse("/retiros/pagos", status_code=303)
+    uid = uid_de(request)
+    if forma == "zelle":
+        caja = con.execute("SELECT id FROM cuentas WHERE activa=1 AND nombre LIKE 'Zelle%' ORDER BY id LIMIT 1").fetchone()
+        if not caja: return RedirectResponse("/retiros/pagos", status_code=303)
+        c = con.execute("SELECT * FROM compromisos WHERE id=?", (a["id"],)).fetchone()
+        cur = con.execute("""INSERT INTO gastos (fecha, monto_usd, monto_real, moneda, categoria, subcategoria, descripcion, proveedor, cuenta_id, recurrente, usuario_id)
+                             VALUES (?,?,?,'USD',?,?,?,?,?,1,?)""",
+                          (datetime.date.today().isoformat(), a["monto"], a["monto"], c["categoria"] or "Otros gastos", c["subcategoria"],
+                           c["nombre"] + " · lo cobró por Zelle", c["proveedor"], caja["id"], uid))
+        con.execute("INSERT OR IGNORE INTO compromisos_pagos (compromiso_id, vence, gasto_id) VALUES (?,?,?)", (a["id"], a["vence"], cur.lastrowid))
+    con.execute("INSERT OR REPLACE INTO cobros_avisos (compromiso_id, vence, forma, monto_usd, usuario_id) VALUES (?,?,?,?,?)",
+                (a["id"], a["vence"], forma, a["monto"], uid))
+    con.commit()
+    return RedirectResponse("/retiros/pagos?ok=" + forma, status_code=303)
 
 
 @app.get("/retiros/facturas", response_class=HTMLResponse)
