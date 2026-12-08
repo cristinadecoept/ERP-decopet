@@ -8162,7 +8162,8 @@ def historial_pagos(con, cid, n=12):
             hora = f"{(hh % 12) or 12}:{mm} {'pm' if hh >= 12 else 'am'}"
         v = r["vence"] or r["fecha"]
         out.append({"monto": r["monto_usd"], "dia": f"{DIAS[f.weekday()].lower()} {f.day:02d}/{f.month:02d}/{f.year}", "hora": hora, "caja": r["caja"],
-                    "mes": f"{MESES[int(v[5:7]) - 1].capitalize()} {v[:4]}", "semana": (int(v[8:10]) - 1) // 7 + 1})
+                    "mes": f"{MESES[int(v[5:7]) - 1].capitalize()} {v[:4]}", "semana": (int(v[8:10]) - 1) // 7 + 1,
+                    "dia_corto": f"{DIAS[f.weekday()].lower()} {f.day:02d}/{f.month:02d}"})
     return out
 
 

@@ -10,7 +10,7 @@
  {% else %}<div class="tp-msj">Cobras <b>${{ '%g'|format(s.monto) }}</b> todos los {{ s.dia }}{{ '' if s.dia.endswith('s') else 's' }}</div>{% endif %}
  {% if s.estado != 'hoy' %}<div class="tp-sub">Próximo pago: {{ s.prox_txt }}</div>{% endif %}
  {% if s.hist %}<div class="tp-ver">Ver detalle <span>⌄</span></div>
- <ul class="tp-hist" hidden>{% for h in s.hist %}{% if loop.first or h.mes != s.hist[loop.index0 - 1].mes %}<li class="tp-mes">{{ h.mes }}</li>{% endif %}<li><b>Semana {{ h.semana }} · te pagamos ${{ '%g'|format(h.monto) }}</b><span>{{ h.dia }}{% if h.hora %} · {{ h.hora }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
+ <ul class="tp-hist tp-sem" hidden>{% for h in s.hist %}{% if loop.first or h.mes != s.hist[loop.index0 - 1].mes %}<li class="tp-mes"><span>{{ h.mes }}</span><span>${{ '%g'|format(s.hist|selectattr('mes', 'equalto', h.mes)|sum(attribute='monto')) }}</span></li>{% endif %}<li><span><b>Semana {{ h.semana }}</b> · {{ h.dia_corto }}{% if h.hora %} · {{ h.hora }}{% endif %}</span><b>${{ '%g'|format(h.monto) }}</b></li>{% endfor %}</ul>{% endif %}
 </div>{% endif %}
 {% if a %}<div class="tarjeta tp-it{{ ' tp-ok' if a.estado == 'cobrado' }}">
  <div class="tp-tit">🏠 Tu alquiler</div>

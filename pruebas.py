@@ -5092,8 +5092,10 @@ def _():
         A.pagos_victor = lambda con, hoy=None: orig(con, datetime.date.today().replace(day=2))
         sesion_de(c, "retiros")
         t = c.get("/retiros/pagos").text
-        assert "Semana 2 · te pagamos $35" in t and "Diciembre 2026" in t and "viernes 11/12/2026" in t and "Ver detalle" in t, "al tocar ve qué se le pagó y qué día"
-        assert "viernes 11/12/2026</span>" in t or "viernes 11/12/2026 · " in t, "en los semanales no sale la cuenta"
+        assert "<b>Semana 2</b> · viernes 11/12" in t and "Diciembre 2026" in t and "te pagamos" not in t and "Ver detalle" in t, "al tocar ve qué se le pagó y qué día"
+        caja1 = con.execute("SELECT nombre FROM cuentas WHERE id=1").fetchone()[0]
+        sem_ul = t[t.index('tp-hist tp-sem'):]; sem_ul = sem_ul[:sem_ul.index("</ul>")]
+        assert caja1 not in sem_ul, "en los semanales no sale la cuenta"
         assert "<h1>Tus pagos</h1>" in t and 'href="/retiros/pagos"' in t and "cómo quieres cobrar tu alquiler" in t and "Bs 10.000,00" in t
         # Pago Móvil: no se paga solo, le avisa a Cristina
         c.post("/retiros/pagos/alquiler", data={"forma": "pago_movil"})
