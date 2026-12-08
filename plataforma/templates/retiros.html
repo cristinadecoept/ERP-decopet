@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block titulo %}Retiros · Decopet{% endblock %}{% block cuerpo %}
-<div class="fila-titulo"><div><h1>{% if modo == "grama" %}Grama{% else %}Hola, {{ saludo }}{% endif %}</h1></div></div>
+<div class="fila-titulo"><div><h1>{% if modo == "grama" %}Grama{% else %}Pick up{% endif %}</h1></div></div>
 {% if request.query_params.get('ok') %}<div class="cf-ok">Listo, anotado.</div>{% endif %}
 
 <div class="segm rt-dias">{% for d in semana %}{% set n = d.llegan|length + d.retiros|length %}<a href="#{{ d.clave }}" data-d="{{ d.clave }}" class="{{ 'act' if d.clave == hoy }}{{ ' rt-atras' if d.clave == 'atrasado' }}">{{ d.corto }}{% if n %} <span>{{ n }}</span>{% endif %}</a>{% endfor %}</div>

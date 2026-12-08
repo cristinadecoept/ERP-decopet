@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block titulo %}Inicio · Decopet{% endblock %}{% block cuerpo %}
+<div class="fila-titulo"><div><h1>Hola, {{ saludo }}</h1></div></div>
+<div class="vi-res">
+ <a href="/retiros/grama" class="tarjeta vi-it{{ ' vi-cero' if not grama }}"><span class="vi-ic">🌱</span><b>Grama</b><span class="vi-n">{% if grama %}Hoy llega {% for l in grama %}{{ l.faltan|cant }}× {{ l.nombre }}{{ ', ' if not loop.last }}{% endfor %}{% else %}Hoy no llega nada{% endif %}</span></a>
+ <a href="/retiros/facturas" class="tarjeta vi-it{{ ' vi-cero' if not n_fac }}"><span class="vi-ic">🧾</span><b>Facturas</b><span class="vi-n">{% if n_fac %}{{ n_fac }} por hacer{% else %}Ninguna por hacer{% endif %}</span></a>
+ <a href="/retiros/pickup" class="tarjeta vi-it{{ ' vi-cero' if not n_pick }}"><span class="vi-ic">📦</span><b>Pick up</b><span class="vi-n">{% if n_pick %}Hoy viene{{ 'n' if n_pick > 1 }} {{ n_pick }} cliente{{ 's' if n_pick > 1 }}{% else %}Hoy no viene nadie{% endif %}</span>{% if atrasados %}<span class="vi-atras">{{ atrasados }} atrasado{{ 's' if atrasados > 1 }}</span>{% endif %}</a>
+</div>
+{% endblock %}

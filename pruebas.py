@@ -4942,24 +4942,28 @@ def _():
         con.commit()
         sesion_de(c, "retiros")
         assert c.get("/ordenes", follow_redirects=False).headers["location"] == "/retiros"
-        t = c.get("/retiros").text
+        ini = c.get("/retiros").text
+        assert "<h1>Hola, " in ini, "su inicio lo saluda por su nombre"
+        assert ini.index('href="/retiros/grama"') < ini.index('href="/retiros/facturas"') < ini.index('href="/retiros/pickup"'), "el menú: Grama, Facturas, Pick up"
+        assert "vi-it" in ini and "Pedro Efectivo" not in ini, "el inicio es un resumen con una tarjeta por cosa, sin la lista"
+        t = c.get("/retiros/pickup").text
         assert "Pedro Efectivo" in t, "el que paga en efectivo sale aunque sea entre semana"
         assert "Laura Pagomovil" in t and "Sabina Finde" in t, "los de fin de semana salen todos"
         assert "Rosa Pagada" not in t, "un pick-up ya pagado entre semana lo entrega el taller, no Victor"
         assert "prueba-repuesto-g.jpg" in t, "sale la foto de lo que se lleva, para no equivocarse"
         import re as _re
-        assert "<h1>Hola, " in t and "<h1>Retiros</h1>" not in t, "lo saluda por su nombre"
+        assert "<h1>Pick up</h1>" in t
         assert t.count('class="rt-panel"') >= 7 and f'data-d="{h}" class="act' in t, "un botón por día, y arranca en hoy"
         panel = lambda d: _re.search(r'<div class="rt-panel" data-d="' + d + r'".*?(?=<div class="rt-panel"|<script>)', t, _re.S).group(0)
         assert "Laura Pagomovil" in panel(finde.isoformat()), "cada día muestra lo suyo"
-        assert "Rampa de finde" not in t and "Hola, " in t, "Pick up es su inicio y solo tiene clientes; lo que llega va en Grama"
+        assert "Rampa de finde" not in t, "Pick up solo tiene clientes; lo que llega va en Grama"
         assert "Dario Delivery" not in t, "un delivery no es un retiro"
         assert "Lejana Mes" not in t, "solo la semana"
         assert "$24.00" in t and t.count("en efectivo") == 1, "solo se cobra lo que es en efectivo"
         assert "Falta un pago" in t, "el que debe por otra forma sale avisado, sin monto"
         g = c.get("/retiros/grama").text
         assert "<h1>Grama</h1>" in g and "Rampa de finde" in g and "Rampa de semana" not in g and "Pedro Efectivo" not in g, "llegadas aparte: grama siempre, Walter solo fin de semana"
-        assert 'href="/retiros/grama"' in t and ">Pick up<" in t, "el menú: Pick up, Grama, Facturas"
+        assert 'href="/retiros/grama"' in t and ">Pick up<" in t
         assert c.get("/retiros/grama").status_code == 200
         # marca que retiró y cobró el efectivo
         c.post(f"/retiros/orden/{o_ef}/retiro", data={"cobre": "1"})

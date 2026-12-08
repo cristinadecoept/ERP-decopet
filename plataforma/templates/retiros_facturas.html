@@ -11,8 +11,8 @@
   <div class="fx-cuerpo">
    <div class="fx-izq">
     <div class="fx-tit">Cliente</div>
-    <div class="fx-nombre">{{ o.quien }}</div>
     <dl class="fx-datos">
+     <div class="fx-ancho"><dt>Nombre</dt><dd>{{ o.quien }}</dd></div>
      <div><dt>C.I. / RIF</dt><dd>{% if o.cedula %}{{ o.cedula }}{% else %}<span class="rt-falta">Falta</span>{% endif %}</dd></div>
      <div><dt>Teléfono</dt><dd>{{ o.telefono or '—' }}</dd></div>
     </dl>

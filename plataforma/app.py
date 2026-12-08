@@ -8077,16 +8077,31 @@ def semana_victor(con, hoy, filas=(), llegan=()):
     return semana
 
 
+def saludo_victor(request, con):
+    """El primer nombre de Victor; si Cristina mira como él, el saludo es el de Victor igual."""
+    u = quien_es(request)
+    if not (u and u["rol"] == "retiros"):
+        u = con.execute("SELECT nombre FROM usuarios WHERE rol='retiros' AND activo=1 ORDER BY id LIMIT 1").fetchone()
+    return ((u["nombre"] if u else "") or "Víctor").split()[0]
+
+
 @app.get("/retiros", response_class=HTMLResponse)
-def retiros(request: Request, con=Depends(db)):
-    """Pick up: los clientes que vienen a buscar su pedido (la pantalla de inicio de Victor)."""
+def retiros_inicio(request: Request, con=Depends(db)):
+    """El inicio de Victor (Cristina, 9 dic): un resumen de hoy, una tarjeta por cosa (grama, facturas, pick up)."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    hoy = datetime.date.today(); h = hoy.isoformat()
+    grama = [l for l in llegadas_semana(con, hoy) if l["fecha"][:10] == h]
+    pick = [f for f in retiros_semana(con, hoy) if f["fecha"] <= h]
+    return render(request, "retiros_inicio.html", seccion="retiros", saludo=saludo_victor(request, con),
+                  grama=grama, n_fac=len(facturas_por_hacer(con)), n_pick=len(pick), atrasados=sum(f["fecha"] < h for f in pick))
+
+
+@app.get("/retiros/pickup", response_class=HTMLResponse)
+def retiros_pickup(request: Request, con=Depends(db)):
+    """Pick up: los clientes que vienen a buscar su pedido."""
     if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
     hoy = datetime.date.today()
-    u = quien_es(request)
-    if not (u and u["rol"] == "retiros"):   # Cristina mirando como él: el saludo es el de Victor igual
-        u = con.execute("SELECT nombre FROM usuarios WHERE rol='retiros' AND activo=1 ORDER BY id LIMIT 1").fetchone()
-    nombre = ((u["nombre"] if u else "") or "Víctor").split()[0]
-    return render(request, "retiros.html", seccion="retiros", modo="pickup", semana=semana_victor(con, hoy, filas=retiros_semana(con, hoy)), saludo=nombre)
+    return render(request, "retiros.html", seccion="pickup", modo="pickup", semana=semana_victor(con, hoy, filas=retiros_semana(con, hoy)))
 
 
 @app.get("/retiros/grama", response_class=HTMLResponse)
@@ -8125,7 +8140,7 @@ def retiro_hecho(request: Request, kind: str, rid: int, cobre: str = Form(""), c
     Solo lo que de verdad está en su lista (pick-up de esta semana): no puede marcar un delivery ni otra cosa."""
     if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
     f = next((x for x in retiros_semana(con) if x["kind"] == kind and x["id"] == rid), None)
-    if not f: return RedirectResponse("/retiros", status_code=303)
+    if not f: return RedirectResponse("/retiros/pickup", status_code=303)
     uid = uid_de(request)
     if kind == "orden":
         monto = f"{f['cobrar']:.2f}" if (f["cobrar"] and cobre == "1") else ""
@@ -8136,7 +8151,7 @@ def retiro_hecho(request: Request, kind: str, rid: int, cobre: str = Form(""), c
         entregar_pack(con, rid, uid, cuantos=str((k or {}).get("retiro_programado") or 1), tipo_entrega="pickup"); con.commit()
     elif kind == "prep":
         entregar_prepagado(con, rid, uid, tipo_entrega="pickup"); con.commit()
-    return RedirectResponse("/retiros?ok=1", status_code=303)
+    return RedirectResponse("/retiros/pickup?ok=1", status_code=303)
 
 
 def lugar_agencia(o):
