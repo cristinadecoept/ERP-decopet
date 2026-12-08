@@ -5009,7 +5009,7 @@ def _():
         assert "V-12345678" in t and "fabi@x.com" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
         assert "$29.00" in t and "Delivery" in t, "el total y el delivery"
         assert datetime.date.today().strftime("%d/%m/%Y") in t, "la fecha escrita, no 'hoy'"
-        assert f'name="fecha" value="{datetime.date.today().isoformat()}"' in t, "la factura arranca en el día de la compra (y con la tasa de ese día)"
+        assert f'data-compra="{datetime.date.today().isoformat()}"' in t and 'name="fecha"' not in t, "los bolívares van con la tasa del día de la compra; Victor no pone fecha"
         assert t.count('class="rt-m"') >= 4, "cada monto lleva su equivalente en bolívares"
         assert '["' + datetime.date.today().isoformat() + '", 100.0]' in t, "la tasa para pasar a bolívares"
         c.post(f"/retiros/factura/{o1}", data={"numero": "", "fecha": ""})

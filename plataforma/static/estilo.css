@@ -1768,4 +1768,10 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 .rt-totbox{background:var(--verde-tinte);border-radius:10px;padding:10px 12px;margin-top:8px;max-width:420px}.rt-totbox .rt-tot{border-top:0;padding-top:0;margin-top:0;font-size:16px}.rt-totbox .rt-bs{color:var(--verde-osc);font-size:16px}
 .rt-m{display:inline-flex;flex-direction:column;align-items:flex-end;line-height:1.25}.rt-mbs{font-size:12px;color:var(--tinta-3)}.rt-mbs:empty{display:none}.rt-fac .rt-fl{align-items:flex-start;padding:2px 0}
 .rt-fotos{display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 2px}.rt-fotos img{width:96px;height:96px;object-fit:cover;border-radius:10px;background:#fff;border:1px solid var(--linea)}
-
+/* facturas para Victor: montos grandes y en negrita, que se lean sin esfuerzo (Cristina, 9 dic) */
+.rt-fac .rt-fl{font-size:15.5px;max-width:460px}.rt-fac .rt-prod .rt-fl{color:var(--tinta)}
+.rt-fac .rt-m{font-weight:700;font-size:16.5px}.rt-fac .rt-mbs{font-size:14px;font-weight:600;color:var(--verde-osc)}
+.rt-fac .rt-cant{font-weight:700;font-size:18px}.rt-fac .rt-prod>b{font-size:15.5px}.rt-fac .rt-prod{max-width:460px}
+.rt-fac .rt-totbox{max-width:460px}.rt-fac .rt-totbox .rt-tot{font-size:19px}.rt-fac .rt-totbox .rt-bs{font-size:19px}.rt-fac .rt-tasa{font-size:13px}
+.rt-fac .rt-datos{font-size:15.5px}.rt-fac .rt-datos b{font-weight:600}
+.rt-fac .rt-bs{white-space:nowrap}.rt-fac .rt-totbox .rt-tasa{margin-top:4px}

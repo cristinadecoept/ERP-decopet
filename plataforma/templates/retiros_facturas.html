@@ -3,14 +3,14 @@
 {% if request.query_params.get('ok') %}<div class="cf-ok">Listo, anotada.</div>{% endif %}
 {% if not facturas %}<div class="vacio">No hay facturas por hacer.</div>{% endif %}
 {% if facturas %}
- {% for o in facturas %}<div class="tarjeta rt-dia rt-it rt-fac">
+ {% for o in facturas %}<div class="tarjeta rt-dia rt-it rt-fac" data-compra="{{ o.fecha }}">
   <div class="rt-fac-cab"><b>{{ o.numero }}</b><span class="mini">{{ o.fecha[8:10] }}/{{ o.fecha[5:7] }}/{{ o.fecha[:4] }}</span>{% if o.canal == 'cashea' %}<span class="rt-fac-cashea"><span class="canal-tag cashea">Cashea</span>{% if o.ref_externa %}<span class="mini">{{ o.ref_externa }}</span>{% endif %}</span>{% endif %}</div>
   <h4>Cliente</h4>
   <div class="rt-datos"><span>Nombre</span><b>{{ o.quien }}</b><span>Teléfono</span><b>{{ o.telefono or '—' }}</b><span>C.I. / RIF</span>{% if o.cedula %}<b>{{ o.cedula }}</b>{% else %}<b class="rt-falta">Falta</b>{% endif %}<span>Correo</span><b>{{ o.correo or '—' }}</b></div>
   <h4>Pedido</h4>
   {% for l in o.lineas %}<div class="rt-prod"><b>{{ l.nombre }}</b>
    <div class="rt-fl"><span>Precio</span><span class="rt-m" data-usd="{{ l.precio }}">{{ l.precio|usd }}<small class="rt-mbs"></small></span></div>
-   <div class="rt-fl"><span>Cantidad</span><span>{{ l.cantidad|cant }}</span></div>
+   <div class="rt-fl"><span>Cantidad</span><span class="rt-cant">{{ l.cantidad|cant }}</span></div>
    <div class="rt-fl"><span>Total</span><span class="rt-m" data-usd="{{ l.total }}">{{ l.total|usd }}<small class="rt-mbs"></small></span></div>
   </div>{% endfor %}
   <h4>Resumen</h4>
@@ -19,20 +19,20 @@
   {% if o.delivery %}<div class="rt-fl"><span>Delivery</span><span class="rt-m" data-usd="{{ o.delivery }}">{{ o.delivery|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
   {% if o.iva %}<div class="rt-fl"><span>IVA (16%)</span><span class="rt-m" data-usd="{{ o.iva }}">{{ o.iva|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
   <div class="rt-totbox"><div class="rt-fl rt-tot"><span>Total</span><span>{{ o.total|usd }}</span></div>
-  <div class="rt-fl"><span class="mini rt-tasa"></span><b class="rt-bs" data-usd="{{ o.total }}"></b></div></div>
+  <div class="rt-fl rt-tot"><span>En bolívares</span><b class="rt-bs" data-usd="{{ o.total }}"></b></div>
+  <div class="mini rt-tasa"></div></div>
   <form method="post" action="/retiros/factura/{{ o.id }}" class="rt-f">
    <input name="numero" placeholder="N° de factura" required autocomplete="off" style="width:150px">
-   <input type="date" name="fecha" value="{{ o.fecha if o.fecha <= hoy else hoy }}" max="{{ hoy }}" class="rt-fdia" style="width:auto">
    <button class="btn chico">Listo</button>
   </form>
  </div>{% endfor %}
 <script>
 (function(){const T={{ tasas|tojson }};
  function tasa(d){for(const [f,v] of T){if(f>=d)return [f,v]}return T.length?T[T.length-1]:null}
- function poner(it){const d=it.querySelector('.rt-fdia').value,b=it.querySelector('.rt-bs'),t=tasa(d);
+ function poner(it){const d=it.dataset.compra,b=it.querySelector('.rt-bs'),t=tasa(d);
   if(!t){b.textContent='';it.querySelectorAll('.rt-mbs').forEach(x=>x.textContent='');it.querySelector('.rt-tasa').textContent='';return}
   const bs=v=>'Bs '+(v*t[1]).toLocaleString('es-VE',{minimumFractionDigits:2,maximumFractionDigits:2});
-  b.textContent=bs(b.dataset.usd);it.querySelectorAll('.rt-m').forEach(x=>x.querySelector('.rt-mbs').textContent=(x.dataset.neg?'−':'')+bs(x.dataset.usd));it.querySelector('.rt-tasa').textContent='tasa '+t[1].toLocaleString('es-VE',{minimumFractionDigits:2})}
- document.querySelectorAll('.rt-it').forEach(it=>{const i=it.querySelector('.rt-fdia');if(i){poner(it);i.addEventListener('change',()=>poner(it))}});})();
+  b.textContent=bs(b.dataset.usd);it.querySelectorAll('.rt-m').forEach(x=>x.querySelector('.rt-mbs').textContent=(x.dataset.neg?'−':'')+bs(x.dataset.usd));it.querySelector('.rt-tasa').textContent='Tasa BCV del '+t[0].split('-').reverse().join('/')+': '+t[1].toLocaleString('es-VE',{minimumFractionDigits:2})}
+ document.querySelectorAll('.rt-fac').forEach(poner);})();   /* la tasa del día de la compra */
 </script>{% endif %}
 {% endblock %}
