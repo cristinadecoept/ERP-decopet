@@ -154,5 +154,5 @@ function unitario(){const m=parseFloat(document.getElementById('l-monto').value)
 document.getElementById('l-monto').addEventListener('input',unitario);
 document.getElementById('g-uni').addEventListener('input',unitario);
 pintarCats();if(location.hash==='#nueva')abrirLinea('salida');
-const tip=document.getElementById('cf-tip');document.querySelectorAll('.cf-hit').forEach(el=>{el.addEventListener('mousemove',e=>{tip.hidden=false;tip.textContent=el.dataset.t;tip.style.left=(e.clientX+12)+'px';tip.style.top=(e.clientY-30)+'px';});el.addEventListener('mouseleave',()=>tip.hidden=true);});
+const tip=document.getElementById('cf-tip');document.querySelectorAll('.cf-hit').forEach(el=>{el.addEventListener('mousemove',e=>{tip.hidden=false;tip.textContent=el.dataset.t;tip.style.left=(e.clientX+12+tip.offsetWidth>innerWidth-8?e.clientX-12-tip.offsetWidth:e.clientX+12)+'px';tip.style.top=(e.clientY-30)+'px';});el.addEventListener('mouseleave',()=>tip.hidden=true);});
 </script>{% endblock %}
