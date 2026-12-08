@@ -14,6 +14,7 @@
   <div class="rt-q"><b>{{ f.quien }}</b>{% if f.telefono %} · <a href="{{ f.telefono|wa_api }}" target="_blank" rel="noreferrer">{{ f.telefono }}</a>{% endif %}</div>
   {% if f.recibe %}<div class="mini">Retira {{ f.recibe }}{% if f.recibe_ced %} · C.I. {{ f.recibe_ced }}{% endif %}{% if f.recibe_tel %} · {{ f.recibe_tel }}{% endif %}</div>{% endif %}
   <div class="rt-lleva">{{ f.que_lleva }}</div>
+  {% if f.fotos %}<div class="rt-fotos">{% for ft in f.fotos %}<a href="/fotos/{{ ft }}" target="_blank" rel="noreferrer"><img src="{{ mini(ft, 480) }}" alt="" loading="lazy"></a>{% endfor %}</div>{% endif %}
   {% if f.nota %}<div class="mini">📌 {{ f.nota }}</div>{% endif %}
   {% if f.falta_pago %}<div class="rt-falta">Falta un pago · confirmar con Cristina antes de entregar</div>{% endif %}
   <form method="post" action="/retiros/{{ f.kind }}/{{ f.id }}/retiro" class="rt-f" onsubmit="return confirm('¿Ya retiró?')">

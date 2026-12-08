@@ -4923,6 +4923,7 @@ def _():
             return oid
         finde = hoy + datetime.timedelta(days=(5 - hoy.weekday()) % 7)
         semana = next(hoy + datetime.timedelta(days=i) for i in range(7) if (hoy + datetime.timedelta(days=i)).weekday() < 5)
+        con.execute("UPDATE productos SET foto='prueba-repuesto-g.jpg' WHERE sku='REP-G'")
         o_ef = orden("Pedro Efectivo", "pickup", 24, "sin_pago", "Efectivo USD", semana.isoformat())
         o_pm = orden("Laura Pagomovil", "pickup", 24, "sin_pago", "Pago Móvil VES", finde.isoformat())
         o_ok = orden("Rosa Pagada", "pickup", 24, "pagada", "Zelle", semana.isoformat())
@@ -4945,6 +4946,7 @@ def _():
         assert "Pedro Efectivo" in t, "el que paga en efectivo sale aunque sea entre semana"
         assert "Laura Pagomovil" in t and "Sabina Finde" in t, "los de fin de semana salen todos"
         assert "Rosa Pagada" not in t, "un pick-up ya pagado entre semana lo entrega el taller, no Victor"
+        assert "prueba-repuesto-g.jpg" in t, "sale la foto de lo que se lleva, para no equivocarse"
         import re as _re
         assert "<h1>Hola, " in t and "<h1>Retiros</h1>" not in t, "lo saluda por su nombre"
         assert t.count('class="rt-panel"') >= 7 and f'data-d="{h}" class="act' in t, "un botón por día, y arranca en hoy"
@@ -5006,6 +5008,9 @@ def _():
         assert 'class="nav-n"' in t, "el menú dice cuántas faltan"
         assert "V-12345678" in t and "fabi@x.com" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
         assert "$29.00" in t and "Delivery" in t, "el total y el delivery"
+        assert datetime.date.today().strftime("%d/%m/%Y") in t, "la fecha escrita, no 'hoy'"
+        assert f'name="fecha" value="{datetime.date.today().isoformat()}"' in t, "la factura arranca en el día de la compra (y con la tasa de ese día)"
+        assert t.count('class="rt-m"') >= 4, "cada monto lleva su equivalente en bolívares"
         assert '["' + datetime.date.today().isoformat() + '", 100.0]' in t, "la tasa para pasar a bolívares"
         c.post(f"/retiros/factura/{o1}", data={"numero": "", "fecha": ""})
         assert con.execute("SELECT factura_hecha FROM ordenes WHERE id=?", (o1,)).fetchone()[0] in (0, None), "sin número no se marca"

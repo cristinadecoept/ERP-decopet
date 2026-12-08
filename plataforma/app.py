@@ -7946,6 +7946,23 @@ def ruta_despachador(con, nombre, hoy):
     return filas
 
 
+def fotos_retiro(con, kind, rid, tamano=None):
+    """Las fotos de lo que se lleva el cliente, para que Victor entregue lo correcto (Cristina, 9 dic).
+    Un Slow Chow rosado lleva su foto rosada; de un pack o un prepagado, la del repuesto de su tamaño."""
+    if kind == "orden":
+        filas = con.execute("""SELECT CASE WHEN l.color='rosado' AND p.foto_rosado IS NOT NULL THEN p.foto_rosado ELSE p.foto END foto
+                               FROM orden_lineas l JOIN productos p ON p.id=l.producto_id WHERE l.orden_id=?
+                                 AND COALESCE(p.tipo,'producto')!='opcion' AND l.extra_en IS NULL
+                                 AND NOT EXISTS (SELECT 1 FROM repuestos_prepagados r WHERE r.linea_id=l.id AND r.entregado_en IS NULL)
+                               ORDER BY l.id""", (rid,)).fetchall()
+    else:
+        filas = con.execute("SELECT foto FROM productos WHERE sku=?", ("REP-" + ("G" if (tamano or "").lower().startswith("g") else "M"),)).fetchall()
+    out = []
+    for f in filas:
+        if f[0] and f[0] not in out: out.append(f[0])
+    return out
+
+
 def retiros_semana(con, hoy=None):
     """Lo que vienen a retirar al taller, de lo atrasado hasta 7 días adelante (Victor, 8 dic): pedidos pick-up, retiros de
     pack y repuestos prepagados programados para retirar, solo si se cobran en efectivo o caen en fin de semana. Del dinero solo va lo que hay que cobrar en EFECTIVO al entregar;
@@ -7986,6 +8003,11 @@ def retiros_semana(con, hoy=None):
     # A Victor le toca solo lo que se cobra en efectivo (cualquier día) y lo que se retira sábado o domingo; lo demás
     # lo entrega el taller entre semana (Cristina, 8 dic)
     filas = [f for f in filas if f["cobrar"] > 0 or datetime.date.fromisoformat(f["fecha"]).weekday() >= 5]
+    for f in filas:
+        tam = None
+        if f["kind"] == "pack": tam = next((k["tamano"] for k in cargar_packs(con) if k["id"] == f["id"]), None)
+        elif f["kind"] == "prep": tam = con.execute("SELECT tamano FROM repuestos_prepagados WHERE id=?", (f["id"],)).fetchone()[0]
+        f["fotos"] = fotos_retiro(con, f["kind"], f["id"], tam)
     filas.sort(key=lambda f: (f["fecha"], f["quien"]))
     return filas
 
