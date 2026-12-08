@@ -4946,6 +4946,13 @@ def _():
         assert "<h1>Hola, " in ini, "su inicio lo saluda por su nombre"
         assert ini.index('href="/retiros/grama"') < ini.index('href="/retiros/facturas"') < ini.index('href="/retiros/pickup"'), "el menú: Grama, Facturas, Pick up"
         assert "vi-it" in ini and "Pedro Efectivo" not in ini, "el inicio es un resumen con una tarjeta por cosa, sin la lista"
+        noche = A.es_de_noche
+        try:
+            A.es_de_noche = lambda: False; assert "Mañana ·" not in c.get("/retiros").text, "de día solo lo de hoy"
+            A.es_de_noche = lambda: True; n_ = c.get("/retiros").text
+            m_ = (hoy + datetime.timedelta(days=1)).isoformat()
+            assert "Mañana ·" in n_ and f'href="/retiros/pickup#{m_}"' in n_, "desde las 6 pm también sale lo de mañana, y abre ese día"
+        finally: A.es_de_noche = noche
         t = c.get("/retiros/pickup").text
         assert "Pedro Efectivo" in t, "el que paga en efectivo sale aunque sea entre semana"
         assert "Laura Pagomovil" in t and "Sabina Finde" in t, "los de fin de semana salen todos"
@@ -5017,6 +5024,7 @@ def _():
         assert 'class="nav-n"' in t, "el menú dice cuántas faltan"
         assert "V-12345678" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
         assert "fabi@x.com" not in t, "el correo no hace falta para la factura"
+        assert "¿Confirmas la factura N° " in t and 'data-quien="Fabiola Factura"' in t, "antes de anotarla pregunta el número y el cliente"
         assert "$29.00" in t and "Delivery" in t, "el total y el delivery"
         assert datetime.date.today().strftime("%d/%m/%Y") in t, "la fecha escrita, no 'hoy'"
         assert f'data-compra="{datetime.date.today().isoformat()}"' in t and 'name="fecha"' not in t, "los bolívares van con la tasa del día de la compra; Victor no pone fecha"

@@ -8086,6 +8086,11 @@ def semana_victor(con, hoy, filas=(), llegan=()):
     return semana
 
 
+def es_de_noche():
+    """Ya son las 6 pm o más (el servidor está en hora de Caracas)."""
+    return datetime.datetime.now().hour >= 18
+
+
 def saludo_victor(request, con):
     """El primer nombre de Victor; si Cristina mira como él, el saludo es el de Victor igual."""
     u = quien_es(request)
@@ -8099,9 +8104,15 @@ def retiros_inicio(request: Request, con=Depends(db)):
     """El inicio de Victor (Cristina, 9 dic): un resumen de hoy, una tarjeta por cosa (grama, facturas, pick up)."""
     if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
     hoy = datetime.date.today(); h = hoy.isoformat()
-    grama = [l for l in llegadas_semana(con, hoy) if l["fecha"][:10] == h]
-    pick = [f for f in retiros_semana(con, hoy) if f["fecha"] <= h]
-    return render(request, "retiros_inicio.html", seccion="retiros", saludo=saludo_victor(request, con),
+    lleg = llegadas_semana(con, hoy); filas = retiros_semana(con, hoy)
+    grama = [l for l in lleg if l["fecha"][:10] == h]
+    pick = [f for f in filas if f["fecha"] <= h]
+    man = None
+    if es_de_noche():   # desde las 6 pm (hora de Caracas) también sale lo de mañana (Cristina, 9 dic)
+        m = (hoy + datetime.timedelta(days=1)).isoformat()
+        man = {"fecha": m, "dia": f"{DIAS[(hoy + datetime.timedelta(days=1)).weekday()].lower()} {m[8:]}/{m[5:7]}",
+               "grama": [l for l in lleg if l["fecha"][:10] == m], "pick": sum(f["fecha"] == m for f in filas)}
+    return render(request, "retiros_inicio.html", seccion="retiros", saludo=saludo_victor(request, con), man=man,
                   grama=grama, n_fac=len(facturas_por_hacer(con)), n_pick=len(pick), atrasados=sum(f["fecha"] < h for f in pick))
 
 

@@ -33,7 +33,7 @@
      <div class="fx-tl"><span>En bolívares</span><b class="rt-bs" data-usd="{{ o.total }}"></b></div>
      <div class="fx-tasa rt-tasa"></div>
     </div>
-    <form method="post" action="/retiros/factura/{{ o.id }}" class="fx-form">
+    <form method="post" action="/retiros/factura/{{ o.id }}" class="fx-form" data-quien="{{ o.quien }}" onsubmit="return confirm('¿Confirmas la factura N° ' + this.numero.value.trim() + ' de ' + this.dataset.quien + '?\n\nDespués no se puede cambiar.')">
      <input name="numero" placeholder="N° de factura" required autocomplete="off" inputmode="numeric">
      <button class="btn">Listo</button>
     </form>
