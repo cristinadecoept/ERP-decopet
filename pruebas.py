@@ -5071,6 +5071,13 @@ def _():
         g = con.execute("INSERT INTO gastos (fecha,monto_usd,categoria,cuenta_id) VALUES ('2026-12-11',35,'Equipo',1)").lastrowid
         con.execute("INSERT INTO compromisos_pagos (compromiso_id,vence,gasto_id) VALUES (?,?,?)", (sem, "2026-12-11", g)); con.commit()
         assert A.pagos_victor(con, viernes)["sueldo"]["estado"] == "pagado" and A.pagos_victor(con, sabado)["sueldo"]["estado"] == "pagado", "te acaban de pagar"
+        assert A.pagos_victor(con, datetime.date(2026, 12, 5))["alquiler"]["estado"] == "elegir"
+        assert A.pagos_victor(con, datetime.date(2026, 12, 6))["alquiler"]["estado"] == "proximo", "el alquiler se cobra del 1 al 5"
+        orig = A.pagos_victor; A.pagos_victor = lambda con, hoy=None: orig(con, datetime.date(2026, 12, 9))
+        sesion_de(c, "retiros"); t9 = c.get("/retiros/pagos").text
+        c.post("/retiros/pagos/alquiler", data={"forma": "zelle"}); A.pagos_victor = orig
+        assert "cómo quieres cobrar" not in t9 and "primeros 5 días" in t9 and not con.execute("SELECT 1 FROM cobros_avisos").fetchone(), "el 9 no se puede cobrar"
+        A.pagos_victor = lambda con, hoy=None: orig(con, datetime.date.today().replace(day=2))
         sesion_de(c, "retiros")
         t = c.get("/retiros/pagos").text
         assert "<h1>Tus pagos</h1>" in t and 'href="/retiros/pagos"' in t and "cómo quieres cobrar tu alquiler" in t and "Bs 10.000,00" in t
@@ -5094,6 +5101,7 @@ def _():
         assert con.execute("SELECT COUNT(*) FROM gastos WHERE descripcion LIKE '%Zelle%'").fetchone()[0] == 1, "no se cobra dos veces"
         sesion_de(c, "admin"); assert "acaba de cobrar su alquiler por Zelle" in c.get("/inicio").text
         sesion_de(c, "taller"); c.post("/retiros/pagos/alquiler", data={"forma": "zelle"})
+        A.pagos_victor = orig
         con.close()
 
 

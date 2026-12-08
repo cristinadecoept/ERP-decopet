@@ -8162,8 +8162,11 @@ def pagos_victor(con, hoy=None):
         av = con.execute("SELECT * FROM cobros_avisos WHERE compromiso_id=? AND vence=?", (alq["id"], v)).fetchone()
         tasa = tasa_hoy(con)["valor"] or 0
         out["alquiler"] = {"id": alq["id"], "vence": v, "monto": alq["monto"], "bs": round((alq["monto"] or 0) * tasa, 2) if tasa else None,
-                           "estado": "cobrado" if ya else ("esperando" if av and av["forma"] == "pago_movil" else "elegir"),
-                           "caja": (ya["caja"] if ya else None), "mes": MESES[hoy.month - 1]}
+                           "estado": "cobrado" if ya else ("esperando" if av and av["forma"] == "pago_movil" else
+                                     # se cobra en los primeros días del mes (Cristina, 9 dic: del 1 al 5); fuera de eso no sale el botón
+                                     "elegir" if hoy.day <= (alq["dia"] or 5) else "proximo"),
+                           "caja": (ya["caja"] if ya else None), "mes": MESES[hoy.month - 1], "hasta": alq["dia"] or 5,
+                           "mes_sig": MESES[hoy.month % 12]}
     return out
 
 

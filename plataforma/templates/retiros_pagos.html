@@ -15,6 +15,8 @@
  {% if a.estado == 'cobrado' %}<div class="tp-msj">{% if request.query_params.get('ok') == 'zelle' %}¡Listo, cobrado! Acabas de cobrar tu alquiler del mes ✅{% else %}Ya cobraste tu alquiler de {{ a.mes }} ✅{% endif %}</div>
   <div class="tp-sub">${{ '%g'|format(a.monto) }}{% if a.caja %} · {{ a.caja }}{% endif %}</div>
  {% elif a.estado == 'esperando' %}<div class="tp-msj">Listo, le avisamos a Cristina. Te paga <b>${{ '%g'|format(a.monto) }}</b> por Pago Móvil{% if a.bs %} (Bs {{ a.bs|bs }}){% endif %} ⏳</div>
+ {% elif a.estado == 'proximo' %}<div class="tp-msj">Cobras <b>${{ '%g'|format(a.monto) }}</b> los primeros {{ a.hasta }} días de cada mes</div>
+  <div class="tp-sub">Próximo cobro: del 1 al {{ a.hasta }} de {{ a.mes_sig }}</div>
  {% else %}<div class="tp-msj">{{ saludo }}, ¿cómo quieres cobrar tu alquiler?</div>
   <form method="post" action="/retiros/pagos/alquiler" class="tp-f" onsubmit="return confirm('¿Cobrar tu alquiler por ' + (this.forma.value == 'zelle' ? 'Zelle' : 'Pago Móvil') + '?')">
    <div class="tp-op">
