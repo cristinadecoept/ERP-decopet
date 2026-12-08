@@ -337,3 +337,7 @@ CREATE TABLE IF NOT EXISTS vistos_despachador (despachador TEXT NOT NULL, item T
 -- la hora que el despachador le dio al cliente por WhatsApp (Mis entregas, 4 dic): se ve de nuevo al volver y en Operaciones
 CREATE TABLE IF NOT EXISTS horas_avisadas (item TEXT NOT NULL, para TEXT NOT NULL, desde TEXT NOT NULL, hasta TEXT NOT NULL,
   despachador TEXT, avisado_en TEXT NOT NULL, PRIMARY KEY (item, para));
+-- ---------- ÓRDENES ELIMINADAS: quién borró cuál, cuándo y todo lo que tenía, para poder ver y recuperar (la #9132 de Rebecca desapareció sin rastro, 8 dic)
+-- Sin REFERENCES a ordenes: la orden ya no existe, esto es lo que queda de ella.
+CREATE TABLE IF NOT EXISTS ordenes_eliminadas (id INTEGER PRIMARY KEY, orden_id INTEGER, numero TEXT, cliente TEXT, total REAL,
+  detalle TEXT, eliminada_por INTEGER, eliminada_en TEXT DEFAULT (datetime('now','localtime')));

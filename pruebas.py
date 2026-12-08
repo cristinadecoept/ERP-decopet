@@ -4854,6 +4854,52 @@ def _():
         con.close()
 
 
+
+@prueba("Eliminar una orden deja anotado quién, cuándo y todo lo que tenía, y se ve en Configuración (la #9132 de Rebecca se perdió sin rastro)")
+def _():
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin")
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        o = con.execute("SELECT o.id, o.numero, o.total, cl.nombre FROM ordenes o JOIN clientes cl ON cl.id=o.cliente_id ORDER BY o.id LIMIT 1").fetchone()
+        n_lineas = con.execute("SELECT COUNT(*) FROM orden_lineas WHERE orden_id=?", (o["id"],)).fetchone()[0]
+        con.close()
+        r = c.post(f"/ordenes/{o['id']}/eliminar", follow_redirects=False); assert r.status_code == 303, r.status_code
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        assert not con.execute("SELECT 1 FROM ordenes WHERE id=?", (o["id"],)).fetchone()
+        e = con.execute("SELECT e.*, u.rol FROM ordenes_eliminadas e LEFT JOIN usuarios u ON u.id=e.eliminada_por WHERE orden_id=?", (o["id"],)).fetchone()
+        assert e and e["numero"] == o["numero"] and e["cliente"] == o["nombre"] and e["rol"] == "admin", dict(e) if e else None
+        import json; d = json.loads(e["detalle"])
+        assert d["orden"]["numero"] == o["numero"] and len(d["lineas"]) == n_lineas and "pagos" in d and "historial" in d, d.keys()
+        con.close()
+        h = c.get("/configuracion").text
+        assert "Órdenes eliminadas" in h and o["numero"] in h, "no sale en Configuración"
+    # sin ninguna eliminada, la tarjeta no aparece
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin")
+        assert "Órdenes eliminadas" not in c.get("/configuracion").text
+
+
+@prueba("Un pack cargado con fecha de pago anterior queda con la fecha de la compra, no la del día que se anotó (Rebecca, #9467)")
+def _():
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin")
+        con = sqlite3.connect(A.DB)
+        pid = con.execute("SELECT id FROM productos WHERE sku='PACK3-M'").fetchone()[0]
+        cid = con.execute("SELECT id FROM clientes ORDER BY id LIMIT 1").fetchone()[0]
+        r = c.post("/ordenes/nueva", data={"cliente_id": str(cid), "canal": "whatsapp", "producto_id": str(pid), "cantidad": "1", "personalizacion": "", "color": "", "malla": "0",
+                                           "pack_inicio": "1", "pack_deliv": "0", "tipo_entrega": "pickup", "delivery": "0", "status": "entregada", "fecha_entrega": "2026-10-06",
+                                           "pago_forma": ["Zelle"], "pago_monto": ["60"], "pago_ref": [""], "fecha_pago": "2026-10-05"}, follow_redirects=False)
+        assert r.status_code in (200, 303), r.status_code
+        o = con.execute("SELECT id, creado_en FROM ordenes WHERE cliente_id=? ORDER BY id DESC LIMIT 1", (cid,)).fetchone()
+        assert o[1].startswith("2026-10-05"), o
+        k = con.execute("SELECT creado_en FROM packs WHERE orden_id=?", (o[0],)).fetchone()
+        assert k and k[0].startswith("2026-10-05"), k
+        # la migración arregla los que ya habían quedado con la fecha del día en que se anotaron
+        con.execute("UPDATE packs SET creado_en='2026-12-08 04:09:10' WHERE orden_id=?", (o[0],))
+        con.executescript(open(BASE / "migraciones" / "030_packs_con_la_fecha_de_su_orden.sql", encoding="utf-8").read())
+        assert con.execute("SELECT creado_en FROM packs WHERE orden_id=?", (o[0],)).fetchone()[0].startswith("2026-10-05")
+        con.close()
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

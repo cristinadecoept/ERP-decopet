@@ -25,7 +25,17 @@
  </div>
 </div>
 
-<div class="tarjeta cf-b">
+{% if eliminadas %}<div class="tarjeta cf-b">
+ <h3>Órdenes eliminadas</h3>
+ <div class="cf-cuerpo">
+ <div class="tabla"><table><tbody>{% for e in eliminadas %}
+  <tr><td><b>{{ e.numero }}</b></td><td>{{ e.cliente or '—' }}</td><td>${{ '%.2f'|format(e.total or 0) }}</td>
+   <td class="mini">{{ e.eliminada_en[8:10] }}/{{ e.eliminada_en[5:7] }} {{ e.eliminada_en[11:16] }} · {{ e.quien or '—' }}</td></tr>{% endfor %}
+ </tbody></table></div>
+ </div>
+</div>
+
+{% endif %}<div class="tarjeta cf-b">
  <h3>Reglas del ERP</h3>
  <div class="cf-cuerpo">
  <form method="post" action="/configuracion/guardar"><input type="hidden" name="bloque" value="reglas">

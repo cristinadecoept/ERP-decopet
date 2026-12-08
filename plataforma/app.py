@@ -2493,12 +2493,27 @@ def eliminar_orden(request: Request, oid: int, con=Depends(db)):
     """Borra la orden por completo (solo Cristina). Se usa para pruebas o errores de carga; para una venta real que se cae, usar Cancelar."""
     rol = rol_de(request)
     if "ver_dinero" not in PERMISOS[rol]: return volver(oid, request)
-    borrar_orden(con, oid); con.commit()
+    borrar_orden(con, oid, uid_de(request)); con.commit()
     return RedirectResponse(request.query_params.get("volver") or "/ordenes", status_code=303)
 
 
-def borrar_orden(con, oid):
-    """Borra una orden y todo lo que cuelga de ella. No hace commit."""
+def guardar_orden_eliminada(con, oid, uid=None):
+    """Antes de borrar, deja anotado quién, cuándo y todo lo que tenía la orden (en ordenes_eliminadas):
+    así una orden borrada sin querer se puede ver y volver a cargar (la #9132 de Rebecca se perdió sin rastro, 8 dic)."""
+    o = con.execute("SELECT o.*, c.nombre cliente FROM ordenes o LEFT JOIN clientes c ON c.id=o.cliente_id WHERE o.id=?", (oid,)).fetchone()
+    if not o: return
+    filas = lambda sql: [dict(r) for r in con.execute(sql, (oid,))]
+    detalle = {"orden": dict(o), "lineas": filas("SELECT * FROM orden_lineas WHERE orden_id=?"), "pagos": filas("SELECT * FROM pagos WHERE orden_id=?"),
+               "packs": filas("SELECT * FROM packs WHERE orden_id=?"),
+               "entregas_pack": filas("SELECT * FROM entregas_repuesto WHERE pack_id IN (SELECT id FROM packs WHERE orden_id=?)"),
+               "repuestos_prepagados": filas("SELECT * FROM repuestos_prepagados WHERE orden_id=?"), "historial": filas("SELECT * FROM historial WHERE orden_id=?")}
+    con.execute("INSERT INTO ordenes_eliminadas (orden_id, numero, cliente, total, detalle, eliminada_por) VALUES (?,?,?,?,?,?)",
+                (oid, o["numero"], o["cliente"], o["total"], json.dumps(detalle, ensure_ascii=False, default=str), uid))
+
+
+def borrar_orden(con, oid, uid=None):
+    """Borra una orden y todo lo que cuelga de ella, dejando anotado lo que tenía. No hace commit."""
+    guardar_orden_eliminada(con, oid, uid)
     con.execute("DELETE FROM entregas_repuesto WHERE pack_id IN (SELECT id FROM packs WHERE orden_id=?)", (oid,))
     # el saldo a favor que dejó o que usó esta orden también se va: borrarla es como si nunca hubiera existido
     for tb in ("packs", "repuestos_prepagados", "pagos", "historial", "incidencias", "cambios", "orden_lineas", "gastos", "mov_inventario", "fotos", "credito_cliente", "viajes_despachador"): con.execute(f"DELETE FROM {tb} WHERE orden_id=?", (oid,))
@@ -2514,7 +2529,7 @@ def eliminar_cliente(request: Request, cid: int, confirmar: str = Form(""), con=
     if not c: return RedirectResponse("/clientes", status_code=303)
     if " ".join(confirmar.split()).lower() != " ".join((c["nombre"] or "").split()).lower():
         return RedirectResponse(f"/clientes/{cid}?err=confirmar", status_code=303)
-    for (oid,) in con.execute("SELECT id FROM ordenes WHERE cliente_id=?", (cid,)).fetchall(): borrar_orden(con, oid)
+    for (oid,) in con.execute("SELECT id FROM ordenes WHERE cliente_id=?", (cid,)).fetchall(): borrar_orden(con, oid, uid_de(request))
     con.execute("DELETE FROM entregas_repuesto WHERE pack_id IN (SELECT id FROM packs WHERE cliente_id=?)", (cid,))
     for tb in ("packs", "repuestos_prepagados", "seguimientos", "seguimientos_integrados", "fotos", "credito_cliente", "notas_cliente", "direcciones", "mascotas"):
         con.execute(f"DELETE FROM {tb} WHERE cliente_id=?", (cid,))
@@ -2863,6 +2878,7 @@ async def crear_orden(request: Request, con=Depends(db)):
     if fp and fp != hoy_d.isoformat():   # fecha de pago distinta a hoy: la orden se fecha ese día (como en Airtable)
         con.execute("UPDATE ordenes SET creado_en=? || ' 12:00:00', fecha_prometida=COALESCE(fecha_prometida, ?) WHERE id=?", (fp, fp, oid))
         con.execute("UPDATE pagos SET fecha=? WHERE orden_id=?", (fp, oid))
+        con.execute("UPDATE packs SET creado_en=? || ' 12:00:00' WHERE orden_id=?", (fp, oid))   # el pack es de cuando lo compró (Rebecca, #9467)
     registrar(con, oid, uid, "creada", f"Pedido viejo cargado · pagado el {fp}" if viejo else f"Orden creada por canal {canal}")
     if not viejo: descontar_inventario(con, oid, uid)
     ahora = f"{dia_pago} 12:00" if dia_pago != hoy_d.isoformat() else datetime.datetime.now().strftime("%Y-%m-%d %H:%M"); tasa_v = tasa
@@ -3678,7 +3694,9 @@ def configuracion(request: Request, con=Depends(db), ok: str = "", err: str = ""
                   ciclo=CICLO_REPUESTO, viejos=VIEJOS_POR_DIA, iva=round(IVA * 100, 2),
                   clave=val("clave_resultados"), ventas_auto=val("ventas_auto", "0") == "1",
                   cashflow_desde=val("cashflow_desde"),
-                  respaldos=lista_respaldos(), ok=ok, err=err)
+                  respaldos=lista_respaldos(), ok=ok, err=err,
+                  eliminadas=con.execute("""SELECT e.numero, e.cliente, e.total, e.eliminada_en, u.nombre quien FROM ordenes_eliminadas e
+                                            LEFT JOIN usuarios u ON u.id=e.eliminada_por ORDER BY e.id DESC LIMIT 20""").fetchall())
 
 
 def carpetas_respaldo():
