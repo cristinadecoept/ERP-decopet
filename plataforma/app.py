@@ -8064,13 +8064,9 @@ def tasas_bcv(con):
     return sorted(t.items())
 
 
-@app.get("/retiros", response_class=HTMLResponse)
-def retiros(request: Request, con=Depends(db)):
-    """La pantalla de Victor: quién viene a retirar esta semana y qué grama llega."""
-    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
-    hoy = datetime.date.today()
-    filas = retiros_semana(con, hoy); llegan = llegadas_semana(con, hoy)
-    # un botón por día (Cristina, 9 dic): Victor toca 'Mañana' y ve qué llega y quién viene ese día, no una lista corrida
+def semana_victor(con, hoy, filas=(), llegan=()):
+    """Un botón por día (Cristina, 9 dic): Victor toca 'Mañana' y ve lo de ese día, no una lista corrida.
+    Lo atrasado (un cliente que no vino) va primero, en su propio botón."""
     semana = []
     atrasados = [f for f in filas if f["fecha"] < hoy.isoformat()]
     if atrasados: semana.append({"clave": "atrasado", "nombre": "Atrasado", "corto": "Atrasado", "llegan": [], "retiros": atrasados})
@@ -8078,11 +8074,27 @@ def retiros(request: Request, con=Depends(db)):
         d = (hoy + datetime.timedelta(days=i)).isoformat(); nom = dia_retiro(d, hoy)
         semana.append({"clave": d, "nombre": nom, "corto": nom if i < 2 else f"{DIAS[(hoy + datetime.timedelta(days=i)).weekday()][:3]} {d[8:].lstrip('0')}",
                        "llegan": [l for l in llegan if l["fecha"][:10] == d], "retiros": [f for f in filas if f["fecha"] == d]})
+    return semana
+
+
+@app.get("/retiros", response_class=HTMLResponse)
+def retiros(request: Request, con=Depends(db)):
+    """Pick up: los clientes que vienen a buscar su pedido (la pantalla de inicio de Victor)."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    hoy = datetime.date.today()
     u = quien_es(request)
     if not (u and u["rol"] == "retiros"):   # Cristina mirando como él: el saludo es el de Victor igual
         u = con.execute("SELECT nombre FROM usuarios WHERE rol='retiros' AND activo=1 ORDER BY id LIMIT 1").fetchone()
     nombre = ((u["nombre"] if u else "") or "Víctor").split()[0]
-    return render(request, "retiros.html", seccion="retiros", semana=semana, saludo=nombre)
+    return render(request, "retiros.html", seccion="retiros", modo="pickup", semana=semana_victor(con, hoy, filas=retiros_semana(con, hoy)), saludo=nombre)
+
+
+@app.get("/retiros/grama", response_class=HTMLResponse)
+def retiros_grama(request: Request, con=Depends(db)):
+    """Lo que llega al taller (la grama, y lo de Walter si cae en fin de semana), aparte de los clientes (Cristina, 9 dic)."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    hoy = datetime.date.today()
+    return render(request, "retiros.html", seccion="grama", modo="grama", semana=semana_victor(con, hoy, llegan=llegadas_semana(con, hoy)))
 
 
 @app.get("/retiros/facturas", response_class=HTMLResponse)

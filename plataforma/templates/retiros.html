@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block titulo %}Retiros · Decopet{% endblock %}{% block cuerpo %}
-<div class="fila-titulo"><div><h1>Hola, {{ saludo }}</h1></div></div>
+<div class="fila-titulo"><div><h1>{% if modo == "grama" %}Grama{% else %}Hola, {{ saludo }}{% endif %}</h1></div></div>
 {% if request.query_params.get('ok') %}<div class="cf-ok">Listo, anotado.</div>{% endif %}
 
 <div class="segm rt-dias">{% for d in semana %}{% set n = d.llegan|length + d.retiros|length %}<a href="#{{ d.clave }}" data-d="{{ d.clave }}" class="{{ 'act' if d.clave == hoy }}{{ ' rt-atras' if d.clave == 'atrasado' }}">{{ d.corto }}{% if n %} <span>{{ n }}</span>{% endif %}</a>{% endfor %}</div>
@@ -22,7 +22,7 @@
    <button class="btn chico">Ya retiró</button>
   </form>
  </div>{% endfor %}
- {% if not d.llegan and not d.retiros %}<div class="vacio">Nada para {{ 'hoy' if d.nombre == 'Hoy' else ('mañana' if d.nombre == 'Mañana' else 'el ' ~ d.nombre) }}.</div>{% endif %}
+ {% if not d.llegan and not d.retiros %}<div class="vacio">{{ 'No llega nada' if modo == 'grama' else 'Nadie viene a retirar' }} {{ 'hoy' if d.nombre == 'Hoy' else ('mañana' if d.nombre == 'Mañana' else 'el ' ~ d.nombre) }}.</div>{% endif %}
 </div>{% endfor %}
 <script>
 (function(){const bs=document.querySelectorAll('.rt-dias a'),ps=document.querySelectorAll('.rt-panel');

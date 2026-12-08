@@ -4951,12 +4951,16 @@ def _():
         assert "<h1>Hola, " in t and "<h1>Retiros</h1>" not in t, "lo saluda por su nombre"
         assert t.count('class="rt-panel"') >= 7 and f'data-d="{h}" class="act' in t, "un botón por día, y arranca en hoy"
         panel = lambda d: _re.search(r'<div class="rt-panel" data-d="' + d + r'".*?(?=<div class="rt-panel"|<script>)', t, _re.S).group(0)
-        assert "Laura Pagomovil" in panel(finde.isoformat()) and "Rampa de finde" in panel(finde.isoformat()), "cada día muestra lo suyo"
+        assert "Laura Pagomovil" in panel(finde.isoformat()), "cada día muestra lo suyo"
+        assert "Rampa de finde" not in t and "Hola, " in t, "Pick up es su inicio y solo tiene clientes; lo que llega va en Grama"
         assert "Dario Delivery" not in t, "un delivery no es un retiro"
         assert "Lejana Mes" not in t, "solo la semana"
         assert "$24.00" in t and t.count("en efectivo") == 1, "solo se cobra lo que es en efectivo"
         assert "Falta un pago" in t, "el que debe por otra forma sale avisado, sin monto"
-        assert "Grama" in t and "Rampa de finde" in t and "Rampa de semana" not in t, "llegadas: grama siempre, Walter solo fin de semana"
+        g = c.get("/retiros/grama").text
+        assert "<h1>Grama</h1>" in g and "Rampa de finde" in g and "Rampa de semana" not in g and "Pedro Efectivo" not in g, "llegadas aparte: grama siempre, Walter solo fin de semana"
+        assert 'href="/retiros/grama"' in t and ">Pick up<" in t, "el menú: Pick up, Grama, Facturas"
+        assert c.get("/retiros/grama").status_code == 200
         # marca que retiró y cobró el efectivo
         c.post(f"/retiros/orden/{o_ef}/retiro", data={"cobre": "1"})
         r = con.execute("SELECT estado, estado_pago FROM ordenes WHERE id=?", (o_ef,)).fetchone()
