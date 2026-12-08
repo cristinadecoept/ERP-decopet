@@ -227,6 +227,7 @@ html.dinero-oculto .dinero{letter-spacing:1px;color:var(--tinta-3)}
 .chip-select select{width:auto;border:0;background:transparent;font:inherit;color:inherit;padding:2px 22px 2px 4px;margin:0;cursor:pointer;appearance:auto;-webkit-appearance:menulist}
 .chip-select.act select{color:#fff}.chip-select.act select option{color:var(--tinta)}
 .orden-resumen{border-top:0;padding-top:10px}.orden-resumen .dato{grid-template-columns:130px 1fr;gap:8px 10px}.orden-resumen strong{font-weight:600}
+@media(max-width:600px){.orden-resumen .cobro-izq .cobro-f{left:auto;right:0}}
 .dir-tag{display:inline-block;font-size:11px;border-radius:6px;padding:1px 7px;font-weight:600;margin-left:4px}.dir-tag.hab{color:var(--verde-osc);background:var(--verde-tinte)}.dir-tag.nueva{color:#b45a1c;background:var(--naranja-tinte)}
 /* órdenes: lista más legible */
 .num-orden{font-size:14px;letter-spacing:-.01em}.nom-cli{font-weight:600}.total-orden{font-size:14.5px}

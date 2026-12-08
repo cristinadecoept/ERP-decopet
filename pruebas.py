@@ -4955,6 +4955,22 @@ def _():
         assert con.execute("SELECT estado FROM ordenes WHERE id=?", (o_del,)).fetchone()[0] == "pendiente"
         con.close()
 
+@prueba("Panel de la orden: con saldo y factura pendiente, cada título queda al lado de su dato (el botón de cobro no corre las filas)")
+def _():
+    import re
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB)
+        oid = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,requiere_factura) VALUES ('#GR1',(SELECT MIN(id) FROM clientes),'pendiente','abonada',65,0,1)").lastrowid
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (?,'Zelle',5,5,'USD',date('now'),'confirmado')", (oid,)); con.commit()
+        sesion_de(c, "admin"); h = c.get(f"/ordenes/{oid}/panel").text
+        pago = h[h.index("<b>Pago</b>"):]
+        # lo que sigue a la fila Pago (su dato completo) debe ser otro título <b>, no un botón suelto
+        cierre = pago.index("Registrar cobro</button></p></form></details>") + len("Registrar cobro</button></p></form></details>")
+        assert pago[cierre:].lstrip().startswith("</span>"), "el cobro debe ir dentro del dato de Pago"
+        fac = h[h.index("<b>Factura fiscal</b>"):]
+        assert fac.index("<span>") < fac.index("Pendiente · marcar hecha") < fac.index("<b>", 5), "el botón de factura va en el dato, no en la columna de títulos"
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")
