@@ -4896,7 +4896,7 @@ async def producto_foto(request: Request, pid: int, con=Depends(db)):
         nombre = f"producto-{pid}{'-rosado' if rosado else ''}.{ext}"
         (FOTOS_DIR / nombre).write_bytes(await a.read())
         con.execute(f"UPDATE productos SET {'foto_rosado' if rosado else 'foto'}=? WHERE id=?", (nombre, pid)); con.commit()
-    return RedirectResponse("/productos", status_code=303)
+    return RedirectResponse("/inventario" if f.get("volver") == "inventario" else "/productos", status_code=303)
 
 
 @app.get("/inventario", response_class=HTMLResponse)

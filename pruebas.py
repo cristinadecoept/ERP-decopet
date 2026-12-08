@@ -1556,6 +1556,24 @@ def _():
         assert "avisado: se está agotando" not in c.get("/inventario").text, "ya resuelto: se puede volver a avisar"
         con.close()
 
+@prueba("Inventario: cada producto sale con su foto (el Slow Chow rosado con la rosada); Cristina sube la que falta desde ahí")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        sc = con.execute("SELECT id FROM productos WHERE requiere_color=1 AND activo=1 LIMIT 1").fetchone()["id"]
+        con.execute("UPDATE productos SET foto='sc-azul.png', foto_rosado='sc-rosa.png' WHERE id=?", (sc,))
+        sin = con.execute("INSERT INTO productos (sku,nombre,tipo,categoria,activo,unidad) VALUES ('INS-CAJA','Caja de prueba','insumo','insumo',1,'unidad')").lastrowid
+        con.commit()
+        sesion_de(c, "taller"); t = c.get("/inventario").text
+        assert "sc-azul.png" in t and "sc-rosa.png" in t and "+ foto" not in t, "el taller ve las fotos pero no sube"
+        sesion_de(c, "admin"); t = c.get("/inventario").text
+        assert f'form="inv-foto-{sin}"' in t and t.count(f'id="inv-foto-{sin}"') == 1
+        r = c.post(f"/productos/{sin}/foto", data={"variante": "", "volver": "inventario"}, files={"foto": ("caja.png", b"x", "image/png")}, follow_redirects=False)
+        assert r.headers["location"] == "/inventario"
+        assert con.execute("SELECT foto FROM productos WHERE id=?", (sin,)).fetchone()[0] == f"producto-{sin}.png"
+        (A.FOTOS_DIR / f"producto-{sin}.png").unlink(missing_ok=True)
+        con.close()
+
 @prueba("Tarifas: cada zona sabe si es fuera de Caracas y la nueva orden lo trae para filtrar la lista")
 def _():
     with erp_de_prueba() as c:
