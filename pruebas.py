@@ -4975,6 +4975,39 @@ def _():
         assert fac.index("<span>") < fac.index("Pendiente · marcar hecha") < fac.index("<b>", 5), "el botón de factura va en el dato, no en la columna de títulos"
 
 
+@prueba("Retiros (Victor): ve las facturas por hacer con los datos del cliente y el total; al poner el número la orden queda con la factura hecha")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        pid = con.execute("SELECT id FROM productos WHERE sku='REP-G'").fetchone()[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono,cedula,correo) VALUES ('Fabiola Factura','Fabiola','04141110000','V-12345678','fabi@x.com')").lastrowid
+        def orden(n, extra=""):
+            oid = con.execute(f"INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,delivery,tipo_entrega,origen_excel,requiere_factura{extra}) VALUES (?,?,'entregada','pagada',29,5,'delivery',0,1{',' + chr(39) + 'cancelada' + chr(39) if extra else ''})", (n, cid)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Repuesto Grande',1,24,24)", (oid, pid))
+            return oid
+        o1 = orden("#F1")
+        o2 = con.execute("INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,origen_excel,requiere_factura) VALUES ('#F2',?,'cancelada','pagada',24,'pickup',0,1)", (cid,)).lastrowid
+        con.execute("INSERT OR REPLACE INTO tasas (fecha_valor,valor,fuente) VALUES (?,100,'BCV')", (datetime.date.today().isoformat(),))
+        con.commit()
+        sesion_de(c, "retiros"); t = c.get("/retiros").text
+        assert "Facturas por hacer" in t and "#F1" in t and "#F2" not in t, "solo las que faltan, sin las canceladas"
+        assert "V-12345678" in t and "fabi@x.com" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
+        assert "$29.00" in t and "Delivery" in t, "el total y el delivery"
+        assert '["' + datetime.date.today().isoformat() + '", 100.0]' in t, "la tasa para pasar a bolívares"
+        c.post(f"/retiros/factura/{o1}", data={"numero": "", "fecha": ""})
+        assert con.execute("SELECT factura_hecha FROM ordenes WHERE id=?", (o1,)).fetchone()[0] in (0, None), "sin número no se marca"
+        ayer = (datetime.date.today() - datetime.timedelta(days=1)).isoformat()
+        c.post(f"/retiros/factura/{o1}", data={"numero": " 00012 ", "fecha": ayer})
+        r = con.execute("SELECT factura_hecha, factura_numero, factura_fecha, factura_por FROM ordenes WHERE id=?", (o1,)).fetchone()
+        uid_v = con.execute("SELECT id FROM usuarios WHERE rol='retiros'").fetchone()[0]
+        assert tuple(r) == (1, "00012", ayer, uid_v), tuple(r)
+        assert f"/retiros/factura/{o1}" not in c.get("/retiros").text, "la hecha ya no sale"
+        c.post(f"/retiros/factura/{o2}", data={"numero": "99", "fecha": ""})
+        assert con.execute("SELECT factura_hecha FROM ordenes WHERE id=?", (o2,)).fetchone()[0] in (0, None), "no marca lo que no está en su lista"
+        sesion_de(c, "admin"); assert "00012" in c.get(f"/ordenes/{o1}/panel").text, "a Cristina le sale hecha con su número"
+        con.close()
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

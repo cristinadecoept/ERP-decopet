@@ -7968,6 +7968,32 @@ def dia_retiro(fecha_iso, hoy):
     return f"{DIAS[f.weekday()]} {f.day}"
 
 
+def facturas_por_hacer(con):
+    """Las facturas fiscales que faltan (Cashea o el cliente la pidió), con lo que Victor necesita para hacerlas:
+    datos del cliente, productos y montos (Cristina, 8 dic). Él pone el número y el día, y la orden queda hecha."""
+    out = []
+    for o in con.execute("""SELECT o.id, o.numero, substr(o.creado_en,1,10) fecha, o.canal, o.subtotal, o.descuento, o.iva, o.delivery, o.total,
+                            c.nombre quien, COALESCE(NULLIF(TRIM(c.cedula),''), NULLIF(TRIM(o.receptor_cedula),'')) cedula,
+                            c.telefono, COALESCE(NULLIF(TRIM(c.correo),''), NULLIF(TRIM(o.receptor_correo),'')) correo
+                            FROM ordenes o LEFT JOIN clientes c ON c.id=o.cliente_id
+                            WHERE o.estado!='cancelada' AND (o.requiere_factura=1 OR o.canal='cashea') AND COALESCE(o.factura_hecha,0)=0
+                            ORDER BY o.creado_en, o.id"""):
+        d = dict(o)
+        d["lineas"] = [dict(l) for l in con.execute("""SELECT COALESCE(NULLIF(l.nombre,''), p.nombre) nombre, l.cantidad, l.total
+                       FROM orden_lineas l LEFT JOIN productos p ON p.id=l.producto_id
+                       WHERE l.orden_id=? AND COALESCE(p.tipo,'producto')!='opcion' ORDER BY l.id""", (d["id"],))]
+        out.append(d)
+    return out
+
+
+def tasas_bcv(con):
+    """Las tasas BCV por día (la oficial primero), para pasar a bolívares el total de una factura según el día en que se hace."""
+    t = {}
+    for r in con.execute("""SELECT fecha_valor, valor FROM tasas ORDER BY fecha_valor, manual, CASE WHEN fuente LIKE 'BCV%' THEN 1 ELSE 0 END, id"""):
+        t[r[0]] = r[1]   # el último que queda por día es el manual o el del BCV, igual que en la tasa de hoy
+    return sorted(t.items())
+
+
 @app.get("/retiros", response_class=HTMLResponse)
 def retiros(request: Request, con=Depends(db)):
     """La pantalla de Victor: quién viene a retirar esta semana y qué grama llega."""
@@ -7978,7 +8004,23 @@ def retiros(request: Request, con=Depends(db)):
     for f in filas: dias.setdefault(dia_retiro(f["fecha"], hoy), []).append(f)
     lleg = {}
     for l in llegan: lleg.setdefault(dia_retiro(l["fecha"], hoy), []).append(l)
-    return render(request, "retiros.html", seccion="retiros", dias=dias, llegan=lleg, hoy=hoy)
+    return render(request, "retiros.html", seccion="retiros", dias=dias, llegan=lleg, hoy=hoy,
+                  facturas=facturas_por_hacer(con), tasas=tasas_bcv(con))
+
+
+@app.post("/retiros/factura/{oid}")
+def retiro_factura(request: Request, oid: int, numero: str = Form(""), fecha: str = Form(""), con=Depends(db)):
+    """Victor anota el número y el día de una factura que hizo; a Cristina le queda la orden con la factura hecha."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    num = (numero or "").strip()
+    if not num or not any(f["id"] == oid for f in facturas_por_hacer(con)): return RedirectResponse("/retiros", status_code=303)
+    try: dia = datetime.date.fromisoformat(fecha).isoformat()
+    except ValueError: dia = datetime.date.today().isoformat()
+    uid = uid_de(request)
+    con.execute("UPDATE ordenes SET factura_hecha=1, factura_numero=?, factura_fecha=?, factura_por=? WHERE id=?", (num, dia, uid, oid))
+    registrar(con, oid, uid, "factura", f"Factura fiscal hecha · N° {num}")
+    con.commit()
+    return RedirectResponse("/retiros?ok=1", status_code=303)
 
 
 @app.post("/retiros/{kind}/{rid}/retiro")

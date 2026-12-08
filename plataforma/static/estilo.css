@@ -1756,4 +1756,4 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 .rt-llega,.rt-dia{margin-bottom:14px}.rt-lin{font-size:14px;padding:4px 0}.rt-atras{color:#c94a2f!important}
 .rt-it{padding:12px 0;border-top:1px solid var(--linea);display:flex;flex-direction:column;gap:3px}.rt-it:first-of-type{border-top:0;padding-top:2px}
 .rt-q{font-size:15px}.rt-q a{color:var(--tinta-2)}.rt-lleva{font-size:14px}.rt-falta{font-size:13px;color:#b45a1c;font-weight:600}
-.rt-f{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px}.rt-cobrar{margin:0!important;font-size:14px}
+.rt-f{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px}.rt-fl{display:flex;justify-content:space-between;gap:12px;font-size:14px;max-width:420px}.rt-tot{font-weight:600;padding-top:4px;border-top:1px dashed var(--linea);margin-top:2px}.rt-bs{font-weight:600}.rt-cobrar{margin:0!important;font-size:14px}
