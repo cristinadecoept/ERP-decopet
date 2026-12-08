@@ -7901,7 +7901,7 @@ def ruta_despachador(con, nombre, hoy):
 
 def retiros_semana(con, hoy=None):
     """Lo que vienen a retirar al taller, de lo atrasado hasta 7 días adelante (Victor, 8 dic): pedidos pick-up, retiros de
-    pack y repuestos prepagados programados para retirar. Del dinero solo va lo que hay que cobrar en EFECTIVO al entregar;
+    pack y repuestos prepagados programados para retirar, solo si se cobran en efectivo o caen en fin de semana. Del dinero solo va lo que hay que cobrar en EFECTIVO al entregar;
     si falta un pago de otra forma, solo se avisa, sin monto."""
     hoy = hoy or datetime.date.today(); hasta = (hoy + datetime.timedelta(days=6)).isoformat()
     filas = []
@@ -7936,6 +7936,9 @@ def retiros_semana(con, hoy=None):
             filas.append(cli(r["cliente_id"]) | {"kind": "prep", "id": r["id"], "numero": r["orden"], "fecha": r["fecha_programada"][:10],
                          "recibe": None, "recibe_tel": None, "recibe_ced": None, "que_lleva": f"1× Repuesto {r['tamano'] or ''}".strip(),
                          "cobrar": 0, "falta_pago": False, "nota": None})
+    # A Victor le toca solo lo que se cobra en efectivo (cualquier día) y lo que se retira sábado o domingo; lo demás
+    # lo entrega el taller entre semana (Cristina, 8 dic)
+    filas = [f for f in filas if f["cobrar"] > 0 or datetime.date.fromisoformat(f["fecha"]).weekday() >= 5]
     filas.sort(key=lambda f: (f["fecha"], f["quien"]))
     return filas
 

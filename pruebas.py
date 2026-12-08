@@ -4901,7 +4901,7 @@ def _():
         con.close()
 
 
-@prueba("Retiros (Victor): ve solo los pick-up de la semana, cobra solo efectivo, sabe qué grama llega y no entra a nada más")
+@prueba("Retiros (Victor): ve solo los pick-up de la semana que se cobran en efectivo o caen en fin de semana, cobra solo efectivo, sabe qué grama llega y no entra a nada más")
 def _():
     permitido, casa = A.PUERTAS["retiros"]
     assert casa == "/retiros"
@@ -4917,15 +4917,17 @@ def _():
                                  VALUES (?,?,'pendiente',?,?,?,?,?,0)""", (f"#R{n}", cli(n), ep, total, te, forma, fecha)).lastrowid
             con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Repuesto Grande',1,?,?)", (oid, pid, total, total))
             return oid
-        o_ef = orden("Pedro Efectivo", "pickup", 24, "sin_pago", "Efectivo USD")
-        o_pm = orden("Laura Pagomovil", "pickup", 24, "sin_pago", "Pago Móvil VES")
-        o_ok = orden("Rosa Pagada", "pickup", 24, "pagada", "Zelle")
+        finde = hoy + datetime.timedelta(days=(5 - hoy.weekday()) % 7)
+        semana = next(hoy + datetime.timedelta(days=i) for i in range(7) if (hoy + datetime.timedelta(days=i)).weekday() < 5)
+        o_ef = orden("Pedro Efectivo", "pickup", 24, "sin_pago", "Efectivo USD", semana.isoformat())
+        o_pm = orden("Laura Pagomovil", "pickup", 24, "sin_pago", "Pago Móvil VES", finde.isoformat())
+        o_ok = orden("Rosa Pagada", "pickup", 24, "pagada", "Zelle", semana.isoformat())
+        o_fin = orden("Sabina Finde", "pickup", 24, "pagada", "Zelle", finde.isoformat())
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,fecha,estado) VALUES (?,?,24,?,'confirmado')", (o_fin, "Zelle", h))
         con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,fecha,estado) VALUES (?,?,24,?,'confirmado')", (o_ok, "Zelle", h))
         o_del = orden("Dario Delivery", "delivery", 29, "sin_pago", "Efectivo USD")
         o_lejos = orden("Lejana Mes", "pickup", 24, "pagada", "Zelle", (hoy + datetime.timedelta(days=20)).isoformat())
         # llegadas: grama un día cualquiera; Walter un día de semana (no sale) y un fin de semana (sí sale)
-        finde = hoy + datetime.timedelta(days=(5 - hoy.weekday()) % 7)
-        semana = next(hoy + datetime.timedelta(days=i) for i in range(7) if (hoy + datetime.timedelta(days=i)).weekday() < 5)
         def llega(nombre, quien, tipo, dia):
             con.execute("INSERT INTO produccion (cantidad,recibido,fecha_pedido,fecha_esperada,responsable,estado,pieza,tipo_pedido) VALUES (10,0,?,?,?,'en_proceso',?,?)",
                         (h, dia.isoformat(), quien, nombre, tipo))
@@ -4936,7 +4938,9 @@ def _():
         sesion_de(c, "retiros")
         assert c.get("/ordenes", follow_redirects=False).headers["location"] == "/retiros"
         t = c.get("/retiros").text
-        assert "Pedro Efectivo" in t and "Laura Pagomovil" in t and "Rosa Pagada" in t, "faltan pick-ups"
+        assert "Pedro Efectivo" in t, "el que paga en efectivo sale aunque sea entre semana"
+        assert "Laura Pagomovil" in t and "Sabina Finde" in t, "los de fin de semana salen todos"
+        assert "Rosa Pagada" not in t, "un pick-up ya pagado entre semana lo entrega el taller, no Victor"
         assert "Dario Delivery" not in t, "un delivery no es un retiro"
         assert "Lejana Mes" not in t, "solo la semana"
         assert "$24.00" in t and t.count("en efectivo") == 1, "solo se cobra lo que es en efectivo"
