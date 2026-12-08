@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Bolsas negras: bolsa de basura negra amarrada arriba, con brillos -->
+  <path d="M27 15 q-5-6-2-9 q4 2 7 7 q3-5 7-7 q3 3-2 9 Z" fill="#26282B"/>
+  <path d="M26 15 H38 Q41 18 40 20 H24 Q23 18 26 15 Z" fill="#1A1B1D"/>
+  <path d="M24 20 Q11 30 12 46 Q13 57 32 57 Q51 57 52 46 Q53 30 40 20 Z" fill="#2B2D31"/>
+  <path d="M19 30 Q16 40 18 49" fill="none" stroke="#5C6066" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M27 24 Q24 34 26 52 M38 25 Q41 37 37 53" fill="none" stroke="#1C1D20" stroke-width="1.2"/>
+  <path d="M44 33 Q46 39 45 44" fill="none" stroke="#474A50" stroke-width="1.6" stroke-linecap="round"/>
+</svg>

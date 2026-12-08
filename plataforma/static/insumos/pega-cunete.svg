@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Pega amarilla en cuñete: balde grande con asa y etiqueta amarilla -->
+  <path d="M16 20 Q32 2 48 20" fill="none" stroke="#7A7F86" stroke-width="2.2"/>
+  <path d="M13 20 H51 L48 56 Q32 60 16 56 Z" fill="#E4E6E9"/>
+  <path d="M13 20 H51 L50.6 24 H13.4 Z" fill="#C9CDD2"/>
+  <ellipse cx="32" cy="20" rx="19" ry="3.2" fill="#D3D7DC"/>
+  <path d="M14.6 31 H49.4 L48.3 46 H15.7 Z" fill="#F2C230"/>
+  <path d="M14.6 31 H49.4 L49.2 33.5 H14.8 Z" fill="#DDA91A"/>
+  <text x="32" y="42.5" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="8.5" fill="#5A4300">PEGA</text>
+  <path d="M19 22 V54" stroke="#fff" stroke-width="2" opacity=".55" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Pega amarilla en ¼ de galón: latita redonda baja -->
+  <path d="M18 24 H46 V50 Q32 55 18 50 Z" fill="#E4E6E9"/>
+  <ellipse cx="32" cy="24" rx="14" ry="4" fill="#C9CDD2"/>
+  <ellipse cx="32" cy="23.4" rx="11" ry="2.6" fill="#D9DCE0"/>
+  <path d="M18 32 H46 V44 Q32 47.5 18 44 Z" fill="#F2C230"/>
+  <path d="M18 32 H46 V34 H18 Z" fill="#DDA91A"/>
+  <text x="32" y="42" text-anchor="middle" font-family="Arial,Helvetica,sans-serif" font-weight="800" font-size="6.5" fill="#5A4300">PEGA</text>
+  <path d="M21.5 27 V49" stroke="#fff" stroke-width="1.8" opacity=".55" stroke-linecap="round"/>
+</svg>

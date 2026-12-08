@@ -1572,6 +1572,12 @@ def _():
         assert r.headers["location"] == "/inventario"
         assert con.execute("SELECT foto FROM productos WHERE id=?", (sin,)).fetchone()[0] == f"producto-{sin}.png"
         (A.FOTOS_DIR / f"producto-{sin}.png").unlink(missing_ok=True)
+        t_id = con.execute("INSERT INTO productos (sku,nombre,tipo,categoria,activo,unidad) VALUES ('INS-TIR','Tirro','insumo','insumo',1,'unidad')").lastrowid
+        con.execute("INSERT INTO productos (sku,nombre,tipo,categoria,activo,unidad) VALUES ('INS-PG','Pega amarilla · galón','insumo','insumo',1,'galón')"); con.commit()
+        sesion_de(c, "taller"); t = c.get("/inventario").text
+        assert "/static/insumos/tirro.svg" in t and "/static/insumos/pega-galon.svg" in t, "lo que no tiene foto sale con su dibujo"
+        con.execute("UPDATE productos SET foto='tirro-real.jpg' WHERE id=?", (t_id,)); con.commit()
+        assert "/static/insumos/tirro.svg" not in c.get("/inventario").text, "si hay foto real, la foto manda"
         con.close()
 
 @prueba("Tarifas: cada zona sabe si es fuera de Caracas y la nueva orden lo trae para filtrar la lista")

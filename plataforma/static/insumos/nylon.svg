@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Nylon: rollo de plástico transparente para envolver, con tubo de cartón -->
+  <rect x="10" y="22" width="44" height="22" rx="3" fill="#CFE3EE" opacity=".9"/>
+  <rect x="10" y="22" width="44" height="22" rx="3" fill="none" stroke="#9DBFD2" stroke-width="1.2"/>
+  <path d="M14 27 H50" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" opacity=".85"/>
+  <path d="M16 39 H40" stroke="#E8F2F8" stroke-width="1.5" stroke-linecap="round"/>
+  <path d="M30 44 L36 56 H52 L48 44 Z" fill="#DCEBF3" opacity=".85" stroke="#A9C8D8" stroke-width="1"/>
+  <rect x="5" y="29" width="5" height="8" rx="1.5" fill="#B98F5A"/>
+  <rect x="54" y="29" width="5" height="8" rx="1.5" fill="#B98F5A"/>
+</svg>

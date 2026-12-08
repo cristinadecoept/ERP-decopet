@@ -4899,6 +4899,18 @@ async def producto_foto(request: Request, pid: int, con=Depends(db)):
     return RedirectResponse("/inventario" if f.get("volver") == "inventario" else "/productos", status_code=303)
 
 
+# Dibujos para los materiales que todavía no tienen foto (Cristina, 9 dic): se buscan por el comienzo del nombre.
+# Si después se sube una foto real, la foto manda.
+DIBUJOS_INSUMO = (("tirro", "tirro.svg"), ("pega amarilla · cuñete", "pega-cunete.svg"),
+                  ("pega amarilla · galón", "pega-galon.svg"), ("pega amarilla · ¼", "pega-cuarto.svg"),
+                  ("caja de madera", "caja.svg"), ("plaquita de bambú", "plaquita.svg"), ("cinta antideslizante", "cinta-antideslizante.svg"),
+                  ("tela de rampa", "tela.svg"), ("bolsas negras", "bolsas.svg"), ("malla mediana", "malla.svg"), ("malla grande", "malla.svg"),
+                  ("nylon", "nylon.svg"))
+
+def dibujo_insumo(nombre):
+    n = (nombre or "").strip().lower()
+    return next((f"/static/insumos/{a}" for k, a in DIBUJOS_INSUMO if n.startswith(k)), None)
+
 @app.get("/inventario", response_class=HTMLResponse)
 def inventario(request: Request, q: str = "", con=Depends(db)):
     prods = con.execute("""SELECT p.*, NULL color, (SELECT COALESCE(SUM(cantidad),0) FROM mov_inventario m WHERE m.producto_id=p.id) stock_calc,
@@ -4929,6 +4941,7 @@ def inventario(request: Request, q: str = "", con=Depends(db)):
         p["danados"] = sum(d["cantidad"] for d in danados if d["producto_id"] == p["id"] and (not p.get("color") or d["color"] == p.get("color")))
     avisados = {(r[0], r[1] or None) for r in con.execute("SELECT agotando_id, agotando_color FROM notas_taller WHERE resuelto=0 AND agotando_id IS NOT NULL")}
     for p in prods: p["avisado"] = (p["id"], p.get("color") or None) in avisados
+    for p in prods: p["dibujo"] = None if p.get("foto") else dibujo_insumo(p["nombre"])
     return render(request, "inventario.html", seccion="inventario", q=q, productos=prods, movs=movs, danados=danados)
 
 

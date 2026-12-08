@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Malla: rollo de malla metálica con cuadrícula -->
+  <defs><clipPath id="r"><rect x="18" y="14" width="38" height="36"/></clipPath></defs>
+  <g clip-path="url(#r)" stroke="#7D858D" stroke-width="1.1">
+    <path d="M18 18 H56 M18 23 H56 M18 28 H56 M18 33 H56 M18 38 H56 M18 43 H56 M18 48 H56"/>
+    <path d="M22 14 V50 M27 14 V50 M32 14 V50 M37 14 V50 M42 14 V50 M47 14 V50 M52 14 V50"/>
+  </g>
+  <ellipse cx="16" cy="32" rx="8" ry="19" fill="#A9B0B7"/>
+  <ellipse cx="16" cy="32" rx="6" ry="16" fill="none" stroke="#7D858D" stroke-width="1"/>
+  <ellipse cx="16" cy="32" rx="3.5" ry="11" fill="none" stroke="#7D858D" stroke-width="1"/>
+  <ellipse cx="16" cy="32" rx="1.6" ry="5" fill="#6A7279"/>
+</svg>
