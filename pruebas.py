@@ -5012,7 +5012,8 @@ def _():
         r_ = c.get("/retiros").text
         assert 'href="/retiros/facturas"' in r_ and "#F1" not in r_, "las facturas tienen su propia opción en el menú, no van en Retiros"
         t = c.get("/retiros/facturas").text
-        assert "<h1>Facturas</h1>" in t and "#F1" in t and "#F2" not in t, "solo las que faltan, sin las canceladas"
+        assert "<h1>Facturas</h1>" in t and f"/retiros/factura/{o1}" in t and f"/retiros/factura/{o2}" not in t, "solo las que faltan, sin las canceladas"
+        assert "#F1" not in t, "sin el número del pedido: a Victor lo confunde con el de la factura"
         assert 'class="nav-n"' in t, "el menú dice cuántas faltan"
         assert "V-12345678" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
         assert "fabi@x.com" not in t, "el correo no hace falta para la factura"
@@ -5049,7 +5050,7 @@ def _():
         assert f["lineas"][0]["total"] == 170 and f["sub"] == 170, "la línea va sin la personalización"
         assert f["delivery"] == 0 and f["iva"] == 27.2 and f["total"] == 197.2, (f["delivery"], f["iva"], f["total"])
         sesion_de(c, "retiros"); t = c.get("/retiros/facturas").text
-        i = t.index("#CS1"); art = t[i:t.index("</article>", i)]
+        j = t.index(f"/retiros/factura/{oid}"); i = t.rindex("<article", 0, j); art = t[i:t.index("</article>", j)]
         assert "Delivery" not in art and "$197.20" in art and "$227.40" not in art
         con.close()
 
