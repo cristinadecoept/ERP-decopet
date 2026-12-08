@@ -1827,3 +1827,18 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 html[data-navidad] .lat .logo-wrap::before,html[data-navidad] .bm-logo::before{content:"";position:absolute;background:url(/static/gorro-navidad.svg) no-repeat center/contain;pointer-events:none;z-index:2;transform-origin:38% 80%;transform:rotate(-12deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.12))}
 html[data-navidad] .lat .logo-wrap::before{width:36px;height:29px;left:27px;top:4px}
 html[data-navidad] .bm-logo{position:relative;display:inline-block}html[data-navidad] .bm-logo::before{width:23px;height:19px;left:8px;top:-12px}
+/* Taller (Cristina, 9 dic): saludo y tarjetas como el inicio de Victor; los avisos en lista, los viejos escondidos */
+.tl-res{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none;margin-bottom:22px}.tl-res .vi-n{font-size:15.5px}
+.tl-avisos{list-style:none;margin:12px 0 0;padding:0}.tl-avisos li{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--linea)}
+.tl-av-d{font-size:13px;color:var(--tinta-3);width:74px;flex:none}.tl-av-t{flex:1;font-size:15px}.tl-mas summary{cursor:pointer;font-size:14px;font-weight:600;color:var(--verde-osc);padding:10px 0 2px;list-style:none}
+.tl-aviso h3{font-size:14px;color:var(--tinta)}
+@media(max-width:1100px){.tl-res{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.tl-res{grid-template-columns:1fr}.tl-avisos li{flex-wrap:wrap;gap:4px 10px}.tl-av-d{width:auto}.tl-av-t{flex-basis:100%;order:3}}
+/* lo vacío ya lo dicen las tarjetas de arriba: no se repite abajo */
+.tl-res~.taller-col>.tarjeta.vacia{display:none}
+.taller-col .tl-h{font-size:17px;font-weight:700;color:var(--tinta);margin:0 0 6px;text-transform:none;letter-spacing:0}
+.tl-it{display:flex;align-items:center;gap:14px 18px;padding:14px 0;border-top:1px solid var(--linea)}.tl-h+.tl-it{border-top:0}
+.tl-cuerpo{flex:1;min-width:0}.tl-q{font-size:16px}.tl-q b{font-size:17px}.tl-sub{font-size:14.5px;color:var(--tinta-2);margin-top:3px}.tl-tarde{font-size:13px;color:#c94a2f;font-weight:600}
+.tl-f{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}.tl-n{display:flex;align-items:center;gap:6px;font-size:13.5px;color:var(--tinta-2)}.tl-n input{width:64px;text-align:right}.tl-nota{width:170px}
+@media(max-width:760px){.tl-it{flex-wrap:wrap}.tl-f{width:100%;justify-content:flex-start}.tl-nota{flex:1;min-width:0}.tl-it>form:not(.tl-f){width:100%}.tl-it>form:not(.tl-f) .btn{width:100%}}
+@media(max-width:760px){.tl-f .tl-nota{flex:1 1 100%;order:3;width:auto}.tl-f .btn{margin-left:auto}}

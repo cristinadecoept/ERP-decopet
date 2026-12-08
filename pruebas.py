@@ -5123,6 +5123,20 @@ def _():
         con.close()
 
 
+@prueba("Hoy en el taller: saluda por el nombre, arriba un vistazo con una tarjeta por cosa y los avisos viejos escondidos; sin plata")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB)
+        sesion_de(c, "taller"); nom = con.execute("SELECT nombre FROM usuarios WHERE rol='taller'").fetchone()[0].split()[0]
+        for i in range(5): con.execute("INSERT INTO notas_taller (texto,fecha) VALUES (?,?)", (f"aviso {i}", datetime.date.today().isoformat()))
+        con.commit()
+        t = c.get("/taller").text
+        assert f"<h1>Hola, {nom}</h1>" in t and t.count('class="tarjeta vi-it') == 4 and 'href="#tl-pickup"' in t
+        assert "Ver avisos anteriores" in t and t.index("aviso 4") < t.index("Ver avisos anteriores") < t.index("aviso 0"), "los 3 últimos a la vista, los demás escondidos"
+        assert "$" not in t.split("<main")[-1].split("<script")[0], "el taller no ve plata"
+        con.close()
+
+
 @prueba("Hora avisada: el despachador y Cristina la pueden cambiar sin escribirle al cliente (cuadraron otra por el chat); logística no")
 def _():
     with erp_de_prueba() as c:

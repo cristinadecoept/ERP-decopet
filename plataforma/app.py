@@ -8927,8 +8927,10 @@ def taller_hoy(request: Request, con=Depends(db)):
     cargas = {}   # lo que el despachador pidió que le monten, todo junto por despachador
     for k in cargas_por_montar(con): cargas.setdefault(k["despachador"], []).append(k)
     cargas = {d: juntar_cargas(ks) for d, ks in cargas.items()}
-    es_cristina = (quien_es(request) or {}).get("rol") == "admin"   # mirando como el taller: solo ella puede quitar un 'Montar'
-    return render(request, "taller.html", seccion="taller", pickups=pickups, cargas=cargas, es_cristina=es_cristina, llegadas=llegadas, armables=armables, armados_hoy=armados_hoy, notas=notas, hoy_iso=hoy, fecha_larga=fecha_larga())
+    yo = quien_es(request) or {}
+    es_cristina = yo.get("rol") == "admin"   # mirando como el taller: solo ella puede quitar un 'Montar'
+    saludo = (yo.get("nombre") or "").split()[0] if yo.get("rol") == "taller" and yo.get("nombre") else "equipo"   # 'Hola, Isaías' (Cristina, 9 dic)
+    return render(request, "taller.html", seccion="taller", saludo=saludo, pickups=pickups, cargas=cargas, es_cristina=es_cristina, llegadas=llegadas, armables=armables, armados_hoy=armados_hoy, notas=notas, hoy_iso=hoy, fecha_larga=fecha_larga())
 
 
 def cargas_por_montar(con):

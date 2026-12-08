@@ -1,37 +1,40 @@
 {% extends "base.html" %}{% block titulo %}Taller · Decopet{% endblock %}{% block cuerpo %}
-<div class="fila-titulo"><div><h1>Hoy en el taller</h1><div class="sub">{{ fecha_larga }}</div></div></div>
+<div class="fila-titulo"><div><h1>Hola, {{ saludo }}</h1><div class="sub">{{ fecha_larga }}</div></div></div>
+{# Un vistazo de lo de hoy, como el inicio de Victor (Cristina, 9 dic): una tarjeta por cosa; tocarla baja a su parte. #}
+{% set n_montar = cargas|length %}
+<div class="vi-res tl-res">
+ <a href="#tl-pickup" class="tarjeta vi-it{{ ' vi-cero' if not pickups }}"><span class="vi-ic">📦</span><b>Pick-up</b><span class="vi-n">{% if pickups %}Hoy viene{{ 'n' if pickups|length > 1 }} {{ pickups|length }} cliente{{ 's' if pickups|length > 1 }}{% else %}Hoy no viene nadie{% endif %}</span></a>
+ <a href="#tl-llega" class="tarjeta vi-it{{ ' vi-cero' if not llegadas }}"><span class="vi-ic">🚚</span><b>Llega</b><span class="vi-n">{% if llegadas %}{% for l in llegadas[:2] %}{{ l.cantidad - (l.recibido or 0) }}× {{ l.producto or l.pieza or 'pedido' }}{{ ', ' if not loop.last }}{% endfor %}{% if llegadas|length > 2 %} y {{ llegadas|length - 2 }} más{% endif %}{% else %}Hoy no llega nada{% endif %}</span></a>
+ <a href="#tl-montar" class="tarjeta vi-it{{ ' vi-cero' if not n_montar }}"><span class="vi-ic">🧰</span><b>Montar</b><span class="vi-n">{% if n_montar %}{{ cargas.keys()|map('replace', 'Para ', '')|join(', ') }}{% else %}Nada por montar{% endif %}</span></a>
+ <a href="/inventario/casos" class="tarjeta vi-it{{ ' vi-cero' if not casos_abiertos }}"><span class="vi-ic">🔧</span><b>Casos abiertos</b><span class="vi-n">{% if casos_abiertos %}{{ casos_abiertos }} por resolver{% else %}Ninguno{% endif %}</span></a>
+</div>
 
 {# Lo que tiene algo pendiente sube; lo que está vacío baja al final, en chiquito. #}
 <div class="taller-col">
-<div class="tarjeta {{ '' if pickups else 'vacia' }}" style="order:{{ 0 if pickups else 3 }}"><h3>Pick-up</h3>
-{% if pickups %}<table data-cols="Quién viene:30|Qué se lleva:40|Para cuándo:15|:15" class="lineas"><tr><th>Quién viene</th><th>Qué se lleva</th><th>Para cuándo</th><th></th></tr>
-{% for p in pickups %}<tr>
- <td><b>{{ p.recibe or p.quien }}</b>{% if p.recibe %}<div class="mini">de parte de {{ p.quien }}</div>{% endif %}</td>
- <td class="mini">{{ (p.que_lleva or '—')|platos }}{% if p.nota_taller %}<div class="nota-taller">📝 {{ p.nota_taller }}</div>{% endif %}</td>
- <td class="mono">{% if p.fecha <= hoy_iso %}<b>hoy</b>{% else %}{{ p.fecha|dia }}{% endif %}</td>
- <td style="text-align:right"><form method="post" action="{{ p.accion }}" data-msg="¿{{ p.quien }} ya se llevó {{ p.que_lleva }}? Queda anotado como entregado hoy, {{ hoy_iso|dia }}." onsubmit="event.preventDefault();preguntar(this.dataset.msg,{si:'Sí, se lo llevó',no:'Todavía no'}).then(ok=>ok&&this.submit())"><button class="btn chico">Entregado</button></form></td>
-</tr>{% endfor %}</table>
+<div id="tl-pickup" class="tarjeta {{ '' if pickups else 'vacia' }}" style="order:{{ 0 if pickups else 3 }}"><h3 class="tl-h">📦 Pick-up</h3>
+{% if pickups %}{% for p in pickups %}<div class="tl-it">
+ <div class="tl-cuerpo"><div class="tl-q"><b>{{ p.recibe or p.quien }}</b>{% if p.recibe %} <span class="mini">de parte de {{ p.quien }}</span>{% endif %}{% if p.fecha < hoy_iso %} <span class="tl-tarde">era para el {{ p.fecha|dia }}</span>{% endif %}</div>
+  <div class="tl-sub">Se lleva {{ (p.que_lleva or '—')|platos }}</div>{% if p.nota_taller %}<div class="nota-taller">📝 {{ p.nota_taller }}</div>{% endif %}</div>
+ <form method="post" action="{{ p.accion }}" data-msg="¿{{ p.quien }} ya se llevó {{ p.que_lleva }}? Queda anotado como entregado hoy, {{ hoy_iso|dia }}." onsubmit="event.preventDefault();preguntar(this.dataset.msg,{si:'Sí, se lo llevó',no:'Todavía no'}).then(ok=>ok&&this.submit())"><button class="btn">Entregado</button></form>
+</div>{% endfor %}
 {% else %}<div class="vacio">Nadie tiene que venir a buscar nada ahora mismo.</div>{% endif %}</div>
 
-{% for d, ks in cargas.items() %}<div class="tarjeta" style="order:0"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 style="margin:0;flex:1">{{ ('Embalar ' ~ d[0]|lower ~ d[1:]) if d.startswith('Para ') else 'Montar a ' ~ d }}</h3>
+{% for d, ks in cargas.items() %}<div class="tarjeta"{% if loop.first %} id="tl-montar"{% endif %} style="order:0"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h3 class="tl-h" style="margin:0;flex:1">🧰 {{ ('Embalar ' ~ d[0]|lower ~ d[1:]) if d.startswith('Para ') else 'Montar a ' ~ d }}</h3>
  <form method="post" action="/taller/montado" data-msg="¿Ya está {{ 'embalado todo lo que va ' ~ d[0]|lower ~ d[1:] if d.startswith('Para ') else 'montado todo lo de ' ~ d }}? A Cristina le llega el aviso." onsubmit="event.preventDefault();preguntar(this.dataset.msg,{si:'Sí, listo',no:'Todavía no'}).then(ok=>ok&&this.submit())"><input type="hidden" name="despachador" value="{{ d }}"><button class="btn chico">Listo</button></form>
  {% if es_cristina %}<form method="post" action="/taller/montar-quitar" onsubmit="event.preventDefault();preguntar('¿Quitarle al taller todo lo de {{ d }}?',{si:'Sí, quitar',no:'Dejarlo'}).then(ok=>ok&&this.submit())"><input type="hidden" name="despachador" value="{{ d }}"><button class="btn sec chico">Quitar</button></form>{% endif %}</div>
 <div style="margin-top:8px">{% if ks.cosas %}<div>{{ ks.cosas|platos }}</div>{% endif %}{% for n in ks.notas %}<div class="nota-taller">📝 {{ n }}</div>{% endfor %}
   {% if ks.agencia %}<div>{{ ks.agencia|platos }} <span class="ag-t">{{ 'embalar' if d.startswith('Para ') else 'va a la agencia · embalar' }}</span></div>{% endif %}</div></div>{% endfor %}
 
-<div class="tarjeta {{ '' if llegadas else 'vacia' }}" style="order:{{ 0 if llegadas else 3 }}"><h3>Lo que tiene que llegar</h3>
-{% if llegadas %}<table data-cols="Qué:30|Quién lo trae:20|Esperados:13|Cuándo:15|¿Cuántos llegaron?:22" class="lineas"><tr><th>Qué</th><th>Quién lo trae</th><th class="num" style="padding-right:18px">Esperados</th><th style="padding-right:14px">Cuándo</th><th style="width:330px;padding-left:20px">¿Cuántos llegaron?</th></tr>
-{% for l in llegadas %}<tr>
- <td><b>{{ l.producto or l.pieza or l.descripcion or 'Pedido' }}</b>{% if l.recibido %}<div class="mini">ya llegaron {{ l.recibido }}</div>{% endif %}</td>
- <td class="mini">{{ proveedor_visible(rol, l.responsable) or '—' }}</td>
- <td class="num" style="padding-right:18px">{{ l.cantidad }}</td>
- <td class="mono">{% if l.fecha_esperada and l.fecha_esperada <= hoy_iso %}<b>hoy</b>{% elif l.fecha_esperada %}{{ l.fecha_esperada|dia }}{% else %}—{% endif %}</td>
- <td style="padding-left:20px"><form method="post" action="/taller/llegada/{{ l.id }}" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">
-   {% if l.requiere_color %}<span class="pl-azul">azul</span><input name="azul" inputmode="numeric" placeholder="0" style="width:56px;text-align:right"><span class="pl-rosado">rosado</span><input name="rosado" inputmode="numeric" placeholder="0" style="width:56px;text-align:right">
-   {% else %}<input name="cantidad" inputmode="numeric" {% if l.recibido %}placeholder="faltan {{ l.cantidad - l.recibido }}"{% else %}value="{{ l.cantidad }}"{% endif %} required style="width:70px;text-align:right">{% endif %}
-   <input name="nota" placeholder="¿algo vino mal?" style="flex:1 1 120px;min-width:0;max-width:170px">
-   <button class="btn chico">Confirmar</button></form></td>
-</tr>{% endfor %}</table>
+<div id="tl-llega" class="tarjeta {{ '' if llegadas else 'vacia' }}" style="order:{{ 0 if llegadas else 3 }}"><h3 class="tl-h">🚚 Lo que tiene que llegar</h3>
+{% if llegadas %}{% for l in llegadas %}<div class="tl-it">
+ <div class="tl-cuerpo"><div class="tl-q"><b>{{ l.producto or l.pieza or l.descripcion or 'Pedido' }}</b></div>
+  <div class="tl-sub">{{ l.cantidad }} esperados · {% if l.fecha_esperada and l.fecha_esperada <= hoy_iso %}hoy{% elif l.fecha_esperada %}{{ l.fecha_esperada|dia }}{% else %}sin fecha{% endif %}{% if proveedor_visible(rol, l.responsable) %} · {{ proveedor_visible(rol, l.responsable) }}{% endif %}{% if l.recibido %} · ya llegaron {{ l.recibido }}{% endif %}</div></div>
+ <form method="post" action="/taller/llegada/{{ l.id }}" class="tl-f">
+   {% if l.requiere_color %}<label class="tl-n"><span class="pl-azul">azul</span><input name="azul" inputmode="numeric" placeholder="0"></label><label class="tl-n"><span class="pl-rosado">rosado</span><input name="rosado" inputmode="numeric" placeholder="0"></label>
+   {% else %}<label class="tl-n"><span>Llegaron</span><input name="cantidad" inputmode="numeric" {% if l.recibido %}placeholder="faltan {{ l.cantidad - l.recibido }}"{% else %}value="{{ l.cantidad }}"{% endif %} required></label>{% endif %}
+   <input name="nota" class="tl-nota" placeholder="¿algo vino mal?">
+   <button class="btn">Confirmar</button></form>
+</div>{% endfor %}
 {% else %}<div class="vacio">No hay nada pedido esperando llegar.</div>{% endif %}</div>
 
 {% if false %}{# Porches armados: escondido por ahora (Cristina, 12 nov). Para volver a mostrarlo, quitar este if. #}<div class="tarjeta" style="order:1"><h3>Porches armados</h3>
@@ -50,12 +53,13 @@
 <td style="text-align:right"><form method="post" action="/taller/armar/deshacer" onsubmit="return confirm('¿Deshacer {{ a.cantidad|int }}× {{ a.nombre }}? El material vuelve al inventario.')"><input type="hidden" name="lote" value="{{ a.lote }}"><button class="btn sec chico">Deshacer</button></form></td></tr>{% endfor %}</table>{% endif %}
 <div class="mini" style="margin-top:8px">Al anotarlos, el material sale del inventario y entran listos para vender.</div></div>{% endif %}
 
-<div class="tarjeta" style="order:2"><h3>Avisarle a Cristina</h3>
+<div class="tarjeta tl-aviso" style="order:2"><h3 class="tl-h">💬 Avisarle a Cristina</h3>
 <form method="post" action="/taller/nota" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
  <input name="texto" placeholder="se acabó la cinta negra · llegaron 2 cajas partidas · se dañó una rampa" style="flex:1;min-width:260px" maxlength="400" required>
  <button class="btn chico">Enviar aviso</button>
 </form>
-{% if notas %}<table data-cols="Cuándo:20|Aviso:60|Estado:20" class="lineas" style="margin-top:10px"><tr><th style="width:90px">Cuándo</th><th>Aviso</th><th style="width:90px">Estado</th></tr>
-{% for n in notas %}<tr><td class="mono">{{ n.fecha|dia }}</td><td>{{ n.texto }}</td><td>{% if n.visto %}<span class="pago pagada">visto</span>{% else %}<span class="pago por_confirmar">enviado</span>{% endif %}</td></tr>{% endfor %}</table>{% endif %}</div>
+{% if notas %}{% macro aviso(n) %}<li><span class="tl-av-d">{{ n.fecha|dia }}</span><span class="tl-av-t">{{ n.texto }}</span>{% if n.visto %}<span class="pago pagada">visto</span>{% else %}<span class="pago por_confirmar">enviado</span>{% endif %}</li>{% endmacro %}
+<ul class="tl-avisos">{% for n in notas[:3] %}{{ aviso(n) }}{% endfor %}</ul>
+{% if notas|length > 3 %}<details class="tl-mas"><summary>Ver avisos anteriores</summary><ul class="tl-avisos">{% for n in notas[3:] %}{{ aviso(n) }}{% endfor %}</ul></details>{% endif %}{% endif %}</div>
 </div>
 {% endblock %}
