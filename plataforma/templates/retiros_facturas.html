@@ -5,7 +5,7 @@
 {% if facturas %}
  {% for o in facturas %}<article class="fx" data-compra="{{ o.fecha }}">
   <header class="fx-cab">
-   <div><div class="fx-num">{{ o.numero }}</div><div class="fx-fecha">Compra del {{ o.fecha[8:10] }}/{{ o.fecha[5:7] }}/{{ o.fecha[:4] }}{% if o.ref_externa %} · {{ o.ref_externa }}{% endif %}</div></div>
+   <div><div class="fx-num">{{ o.numero }}</div><div class="fx-fecha">Fecha de compra: {{ o.fecha[8:10] }}/{{ o.fecha[5:7] }}/{{ o.fecha[:4] }}{% if o.ref_externa %} · {{ o.ref_externa }}{% endif %}</div></div>
    {% if o.canal == 'cashea' %}<img class="fx-logo" src="/static/logo-cashea.png" alt="Cashea">{% endif %}
   </header>
   <div class="fx-cuerpo">
@@ -15,7 +15,6 @@
     <dl class="fx-datos">
      <div><dt>C.I. / RIF</dt><dd>{% if o.cedula %}{{ o.cedula }}{% else %}<span class="rt-falta">Falta</span>{% endif %}</dd></div>
      <div><dt>Teléfono</dt><dd>{{ o.telefono or '—' }}</dd></div>
-     <div class="fx-ancho"><dt>Correo</dt><dd>{{ o.correo or '—' }}</dd></div>
     </dl>
     <div class="fx-tit">Pedido</div>
     {% for l in o.lineas %}<div class="fx-prod">

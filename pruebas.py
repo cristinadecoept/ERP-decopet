@@ -5010,7 +5010,8 @@ def _():
         t = c.get("/retiros/facturas").text
         assert "<h1>Facturas</h1>" in t and "#F1" in t and "#F2" not in t, "solo las que faltan, sin las canceladas"
         assert 'class="nav-n"' in t, "el menú dice cuántas faltan"
-        assert "V-12345678" in t and "fabi@x.com" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
+        assert "V-12345678" in t and "04141110000" in t and "Repuesto Grande" in t, "datos para la factura"
+        assert "fabi@x.com" not in t, "el correo no hace falta para la factura"
         assert "$29.00" in t and "Delivery" in t, "el total y el delivery"
         assert datetime.date.today().strftime("%d/%m/%Y") in t, "la fecha escrita, no 'hoy'"
         assert f'data-compra="{datetime.date.today().isoformat()}"' in t and 'name="fecha"' not in t, "los bolívares van con la tasa del día de la compra; Victor no pone fecha"
