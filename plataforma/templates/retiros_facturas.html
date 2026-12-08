@@ -3,36 +3,51 @@
 {% if request.query_params.get('ok') %}<div class="cf-ok">Listo, anotada.</div>{% endif %}
 {% if not facturas %}<div class="vacio">No hay facturas por hacer.</div>{% endif %}
 {% if facturas %}
- {% for o in facturas %}<div class="tarjeta rt-dia rt-it rt-fac" data-compra="{{ o.fecha }}">
-  <div class="rt-fac-cab"><b>{{ o.numero }}</b><span class="mini">{{ o.fecha[8:10] }}/{{ o.fecha[5:7] }}/{{ o.fecha[:4] }}</span>{% if o.canal == 'cashea' %}<span class="rt-fac-cashea"><span class="canal-tag cashea">Cashea</span>{% if o.ref_externa %}<span class="mini">{{ o.ref_externa }}</span>{% endif %}</span>{% endif %}</div>
-  <h4>Cliente</h4>
-  <div class="rt-datos"><span>Nombre</span><b>{{ o.quien }}</b><span>Teléfono</span><b>{{ o.telefono or '—' }}</b><span>C.I. / RIF</span>{% if o.cedula %}<b>{{ o.cedula }}</b>{% else %}<b class="rt-falta">Falta</b>{% endif %}<span>Correo</span><b>{{ o.correo or '—' }}</b></div>
-  <h4>Pedido</h4>
-  {% for l in o.lineas %}<div class="rt-prod"><b>{{ l.nombre }}</b>
-   <div class="rt-fl"><span>Precio</span><span class="rt-m" data-usd="{{ l.precio }}">{{ l.precio|usd }}<small class="rt-mbs"></small></span></div>
-   <div class="rt-fl"><span>Cantidad</span><span class="rt-cant">{{ l.cantidad|cant }}</span></div>
-   <div class="rt-fl"><span>Total</span><span class="rt-m" data-usd="{{ l.total }}">{{ l.total|usd }}<small class="rt-mbs"></small></span></div>
-  </div>{% endfor %}
-  <h4>Resumen</h4>
-  <div class="rt-fl"><span>Subtotal</span><span class="rt-m" data-usd="{{ o.sub }}">{{ o.sub|usd }}<small class="rt-mbs"></small></span></div>
-  {% if o.descuento %}<div class="rt-fl"><span>Descuento</span><span class="rt-m" data-usd="{{ o.descuento }}" data-neg="1">−{{ o.descuento|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
-  {% if o.delivery %}<div class="rt-fl"><span>Delivery</span><span class="rt-m" data-usd="{{ o.delivery }}">{{ o.delivery|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
-  {% if o.iva %}<div class="rt-fl"><span>IVA (16%)</span><span class="rt-m" data-usd="{{ o.iva }}">{{ o.iva|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
-  <div class="rt-totbox"><div class="rt-fl rt-tot"><span>Total</span><span>{{ o.total|usd }}</span></div>
-  <div class="rt-fl rt-tot"><span>En bolívares</span><b class="rt-bs" data-usd="{{ o.total }}"></b></div>
-  <div class="mini rt-tasa"></div></div>
-  <form method="post" action="/retiros/factura/{{ o.id }}" class="rt-f">
-   <input name="numero" placeholder="N° de factura" required autocomplete="off" style="width:150px">
-   <button class="btn chico">Listo</button>
-  </form>
- </div>{% endfor %}
+ {% for o in facturas %}<article class="fx" data-compra="{{ o.fecha }}">
+  <header class="fx-cab">
+   <div><div class="fx-num">{{ o.numero }}</div><div class="fx-fecha">Compra del {{ o.fecha[8:10] }}/{{ o.fecha[5:7] }}/{{ o.fecha[:4] }}{% if o.ref_externa %} · {{ o.ref_externa }}{% endif %}</div></div>
+   {% if o.canal == 'cashea' %}<img class="fx-logo" src="/static/logo-cashea.png" alt="Cashea">{% endif %}
+  </header>
+  <div class="fx-cuerpo">
+   <div class="fx-izq">
+    <div class="fx-tit">Cliente</div>
+    <div class="fx-nombre">{{ o.quien }}</div>
+    <dl class="fx-datos">
+     <div><dt>C.I. / RIF</dt><dd>{% if o.cedula %}{{ o.cedula }}{% else %}<span class="rt-falta">Falta</span>{% endif %}</dd></div>
+     <div><dt>Teléfono</dt><dd>{{ o.telefono or '—' }}</dd></div>
+     <div class="fx-ancho"><dt>Correo</dt><dd>{{ o.correo or '—' }}</dd></div>
+    </dl>
+    <div class="fx-tit">Pedido</div>
+    {% for l in o.lineas %}<div class="fx-prod">
+     <div><div class="fx-pnom">{{ l.nombre }}</div>
+      <div class="fx-pdet">Cantidad <b>{{ l.cantidad|cant }}</b> · Precio <span class="rt-m fx-en" data-usd="{{ l.precio }}"><b>{{ l.precio|usd }}</b> <small class="rt-mbs"></small></span></div></div>
+     <span class="rt-m" data-usd="{{ l.total }}">{{ l.total|usd }}<small class="rt-mbs"></small></span>
+    </div>{% endfor %}
+   </div>
+   <aside class="fx-der">
+    <div class="fx-fila"><span>Subtotal</span><span class="rt-m" data-usd="{{ o.sub }}">{{ o.sub|usd }}<small class="rt-mbs"></small></span></div>
+    {% if o.descuento %}<div class="fx-fila"><span>Descuento</span><span class="rt-m" data-usd="{{ o.descuento }}" data-neg="1">−{{ o.descuento|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
+    {% if o.delivery %}<div class="fx-fila"><span>Delivery</span><span class="rt-m" data-usd="{{ o.delivery }}">{{ o.delivery|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
+    {% if o.iva %}<div class="fx-fila"><span>IVA (16%)</span><span class="rt-m" data-usd="{{ o.iva }}">{{ o.iva|usd }}<small class="rt-mbs"></small></span></div>{% endif %}
+    <div class="fx-total">
+     <div class="fx-tl"><span>Total</span><b>{{ o.total|usd }}</b></div>
+     <div class="fx-tl"><span>En bolívares</span><b class="rt-bs" data-usd="{{ o.total }}"></b></div>
+     <div class="fx-tasa rt-tasa"></div>
+    </div>
+    <form method="post" action="/retiros/factura/{{ o.id }}" class="fx-form">
+     <input name="numero" placeholder="N° de factura" required autocomplete="off" inputmode="numeric">
+     <button class="btn">Listo</button>
+    </form>
+   </aside>
+  </div>
+ </article>{% endfor %}
 <script>
 (function(){const T={{ tasas|tojson }};
  function tasa(d){for(const [f,v] of T){if(f>=d)return [f,v]}return T.length?T[T.length-1]:null}
  function poner(it){const d=it.dataset.compra,b=it.querySelector('.rt-bs'),t=tasa(d);
   if(!t){b.textContent='';it.querySelectorAll('.rt-mbs').forEach(x=>x.textContent='');it.querySelector('.rt-tasa').textContent='';return}
   const bs=v=>'Bs '+(v*t[1]).toLocaleString('es-VE',{minimumFractionDigits:2,maximumFractionDigits:2});
-  b.textContent=bs(b.dataset.usd);it.querySelectorAll('.rt-m').forEach(x=>x.querySelector('.rt-mbs').textContent=(x.dataset.neg?'−':'')+bs(x.dataset.usd));it.querySelector('.rt-tasa').textContent='Tasa BCV del '+t[0].split('-').reverse().join('/')+': '+t[1].toLocaleString('es-VE',{minimumFractionDigits:2})}
- document.querySelectorAll('.rt-fac').forEach(poner);})();   /* la tasa del día de la compra */
+  b.textContent=bs(b.dataset.usd);it.querySelectorAll('.rt-m').forEach(x=>x.querySelector('.rt-mbs').textContent=(x.classList.contains('fx-en')?'(':'')+(x.dataset.neg?'−':'')+bs(x.dataset.usd)+(x.classList.contains('fx-en')?')':''));it.querySelector('.rt-tasa').textContent='Tasa BCV del '+t[0].split('-').reverse().join('/')+': '+t[1].toLocaleString('es-VE',{minimumFractionDigits:2})}
+ document.querySelectorAll('.fx').forEach(poner);})();   /* la tasa del día de la compra */
 </script>{% endif %}
 {% endblock %}
