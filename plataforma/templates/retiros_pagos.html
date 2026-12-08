@@ -9,6 +9,8 @@
  {% elif s.estado == 'hoy' %}<div class="tp-msj">Hoy te pagan <b>${{ '%g'|format(s.monto) }}</b> semanales</div>
  {% else %}<div class="tp-msj">Cobras <b>${{ '%g'|format(s.monto) }}</b> todos los {{ s.dia }}{{ '' if s.dia.endswith('s') else 's' }}</div>{% endif %}
  {% if s.estado != 'hoy' %}<div class="tp-sub">Próximo pago: {{ s.prox_txt }}</div>{% endif %}
+ {% if s.hist %}<div class="tp-ver">Ver detalle <span>⌄</span></div>
+ <ul class="tp-hist" hidden>{% for h in s.hist %}{% if loop.first or h.mes != s.hist[loop.index0 - 1].mes %}<li class="tp-mes">{{ h.mes }}</li>{% endif %}<li><b>Semana {{ h.semana }} · te pagamos ${{ '%g'|format(h.monto) }}</b><span>{{ h.dia }}{% if h.hora %} · {{ h.hora }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
 </div>{% endif %}
 {% if a %}<div class="tarjeta tp-it{{ ' tp-ok' if a.estado == 'cobrado' }}">
  <div class="tp-tit">🏠 Tu alquiler</div>
@@ -27,9 +29,13 @@
    <button class="btn tp-btn" disabled>Cobrar</button>
   </form>
  {% endif %}
+ {% if a.hist %}<div class="tp-ver">Ver detalle <span>⌄</span></div>
+ <ul class="tp-hist" hidden>{% for h in a.hist %}<li><b>{{ h.mes }} · ${{ '%g'|format(h.monto) }}</b><span>Lo cobraste el {{ h.dia }}{% if h.hora %} · {{ h.hora }}{% endif %}{% if h.caja %} · {{ h.caja }}{% endif %}</span></li>{% endfor %}</ul>{% endif %}
 </div>{% endif %}
 </div>
 <script>
+document.querySelectorAll('.tp-it').forEach(t=>{const h=t.querySelector('.tp-hist');if(!h)return;t.classList.add('tp-toca');
+ t.addEventListener('click',e=>{if(e.target.closest('form'))return;h.hidden=!h.hidden;t.classList.toggle('tp-abierto',!h.hidden)})});
 document.querySelectorAll('.tp-f').forEach(f=>f.addEventListener('change',()=>{const v=f.forma.value;f.querySelector('.tp-monto').hidden=!v;const b=f.querySelector('.tp-bs');if(b)b.hidden=v!='pago_movil';f.querySelector('.tp-btn').disabled=!v}));
 </script>
 {% endblock %}

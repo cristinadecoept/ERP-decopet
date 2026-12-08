@@ -8149,6 +8149,22 @@ def comps_victor(con):
     return con.execute(f"SELECT * FROM compromisos WHERE activo=1 AND TRIM(COALESCE(proveedor,'')) IN ({q}) ORDER BY id", tuple(nombres)).fetchall()
 
 
+def historial_pagos(con, cid, n=12):
+    """Los últimos pagos de un pago fijo, para que Victor vea qué se le pagó, qué día, a qué hora y por dónde (Cristina, 9 dic).
+    La hora es la de cuando se anotó; si se anotó otro día que el del pago, no se pone."""
+    out = []
+    for r in con.execute("""SELECT g.fecha, g.monto_usd, cp.pagado_en, cp.vence, cu.nombre caja FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id
+                            LEFT JOIN cuentas cu ON cu.id=g.cuenta_id WHERE cp.compromiso_id=? ORDER BY g.fecha DESC, cp.id DESC LIMIT ?""", (cid, n)):
+        f = datetime.date.fromisoformat(r["fecha"][:10]); hora = ""
+        if (r["pagado_en"] or "")[:10] == r["fecha"][:10] and len(r["pagado_en"]) >= 16:
+            hh, mm = int(r["pagado_en"][11:13]), r["pagado_en"][14:16]
+            hora = f"{(hh % 12) or 12}:{mm} {'pm' if hh >= 12 else 'am'}"
+        v = r["vence"] or r["fecha"]
+        out.append({"monto": r["monto_usd"], "dia": f"{DIAS[f.weekday()].lower()} {f.day:02d}/{f.month:02d}/{f.year}", "hora": hora, "caja": r["caja"],
+                    "mes": f"{MESES[int(v[5:7]) - 1].capitalize()} {v[:4]}", "semana": (int(v[8:10]) - 1) // 7 + 1})
+    return out
+
+
 def pagos_victor(con, hoy=None):
     """Lo que Victor ve en 'Tus pagos' (Cristina, 9 dic): si hoy le pagan, si ya le pagaron la semana, y su alquiler del mes."""
     hoy = hoy or datetime.date.today(); comps = comps_victor(con)
@@ -8178,6 +8194,8 @@ def pagos_victor(con, hoy=None):
                                      "elegir" if hoy.day <= (alq["dia"] or 5) else "proximo"),
                            "caja": (ya["caja"] if ya else None), "mes": MESES[hoy.month - 1], "hasta": alq["dia"] or 5,
                            "mes_sig": MESES[hoy.month % 12]}
+    for k, c_ in (("sueldo", sem), ("alquiler", alq)):
+        if out[k]: out[k]["hist"] = historial_pagos(con, c_["id"])
     return out
 
 

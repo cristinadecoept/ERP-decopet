@@ -5088,6 +5088,8 @@ def _():
         A.pagos_victor = lambda con, hoy=None: orig(con, datetime.date.today().replace(day=2))
         sesion_de(c, "retiros")
         t = c.get("/retiros/pagos").text
+        assert "Semana 2 · te pagamos $35" in t and "Diciembre 2026" in t and "viernes 11/12/2026" in t and "Ver detalle" in t, "al tocar ve qué se le pagó y qué día"
+        assert "viernes 11/12/2026</span>" in t or "viernes 11/12/2026 · " in t, "en los semanales no sale la cuenta"
         assert "<h1>Tus pagos</h1>" in t and 'href="/retiros/pagos"' in t and "cómo quieres cobrar tu alquiler" in t and "Bs 10.000,00" in t
         # Pago Móvil: no se paga solo, le avisa a Cristina
         c.post("/retiros/pagos/alquiler", data={"forma": "pago_movil"})
@@ -5104,7 +5106,9 @@ def _():
         r = con.execute("""SELECT g.monto_usd, cu.nombre FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id JOIN cuentas cu ON cu.id=g.cuenta_id
                            WHERE cp.compromiso_id=? AND cp.vence=?""", (alq, v)).fetchone()
         assert r and r[0] == 100 and r[1].startswith("Zelle"), r and tuple(r)
-        assert "Acabas de cobrar tu alquiler del mes" in c.get("/retiros/pagos?ok=zelle").text
+        tz = c.get("/retiros/pagos?ok=zelle").text
+        assert "Acabas de cobrar tu alquiler del mes" in tz
+        assert datetime.date.today().strftime("%Y") in tz and A.MESES[datetime.date.today().month - 1].capitalize() + " " in tz, "el detalle del alquiler va por mes"
         c.post("/retiros/pagos/alquiler", data={"forma": "zelle"})
         assert con.execute("SELECT COUNT(*) FROM gastos WHERE descripcion LIKE '%Zelle%'").fetchone()[0] == 1, "no se cobra dos veces"
         sesion_de(c, "admin"); assert "acaba de cobrar su alquiler por Zelle" in c.get("/inicio").text
