@@ -2656,9 +2656,13 @@ def _():
         assert "#V1" in pantalla and "#V3" in pantalla, "antes de llevarlos salen las dos"
         sesion_de(c, "despachador")   # lo toca el despachador desde su pantalla
         c.post(f"/viajes/{vid}/llevado", data={"volver": "/mis-entregas"}, follow_redirects=False)
-        sesion_de(c, "admin")
+        sesion_de(c, "admin"); hoy_v = datetime.date.today().isoformat()
         pantalla = c.get("/operaciones?cola=todo&tipo=nacional").text
-        assert "#V1" not in pantalla and "#V3" in pantalla, "la pagada deja de salirle a Cristina; la que debe sigue"
+        import re as _re
+        guias_ = "".join(_re.findall(r'<details class="viajes" id="guias".*?</script>', pantalla, flags=_re.S))
+        lista_ = _re.sub(r'<details class="viajes" id="guias".*?</script>', '', pantalla, flags=_re.S)
+        assert "#V1" not in lista_ and "#V3" in lista_, "la pagada deja de salirle a Cristina en las entregas; la que debe sigue"
+        assert "#V1" in guias_ or A.GUIAS_DESDE > hoy_v, "y pasa a 'Guías por mandar'"
         fila = lambda oid: con.execute("SELECT estado, estado_pago, fecha_entrega FROM ordenes WHERE id=?", (oid,)).fetchone()
         hoy = datetime.date.today().isoformat()
         for oid in (pagada, en_ruta):
@@ -5034,6 +5038,35 @@ def _():
         sesion_de(c, "admin")
         assert c.post("/operaciones/hora", data={"item": f"orden:{o}", "para": hoy_, "desde": "19:00", "hasta": "18:00"}).status_code == 400
         assert c.post("/operaciones/hora", data={"item": "orden:999999", "para": hoy_, "desde": "18:00", "hasta": "18:00"}).status_code == 404, "solo una hora que ya se avisó"
+        con.close()
+
+
+@prueba("Guías por mandar: el envío ya llevado a la agencia sale en Operaciones y en el Inicio hasta 'Ya se la mandé'; lo de antes de Jhoymar no")
+def _():
+    from urllib.parse import unquote
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Jhoana Guia','Jhoana','04141112255')").lastrowid
+        def envio(n, fecha, estado="entregada"):
+            return con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,ciudad,fecha_entrega)
+                                  VALUES (?,?,?,'pagada',24,0,'nacional','MRW','Maracay',?)""", (n, cid, estado, fecha)).lastrowid
+        nuevo = envio("#G1", datetime.datetime.now().strftime("%Y-%m-%d %H:%M"))
+        viejo = envio("#G0", "2026-12-07 15:11")
+        en_camino = envio("#G2", None, "pendiente")
+        con.commit()
+        sesion_de(c, "admin")
+        t = c.get("/operaciones").text
+        assert "Guías por mandar · 1" in t and "#G1" in t and "#G0" not in t, "solo lo llevado desde Jhoymar"
+        assert "Aquí te envío tu guía" in unquote(t) and f"guiaMandada(this, {nuevo})" in t, "WhatsApp con el mensaje de la guía y el botón"
+        assert "1 guía por mandar" in c.get("/inicio").text
+        sesion_de(c, "taller"); c.post(f"/ordenes/{nuevo}/guia-enviada", follow_redirects=False)
+        assert con.execute("SELECT guia_enviada FROM ordenes WHERE id=?", (nuevo,)).fetchone()[0] is None, "el taller no"
+        sesion_de(c, "logistica")
+        assert c.post(f"/ordenes/{viejo}/guia-enviada").status_code == 404, "solo las de la lista"
+        assert c.post(f"/ordenes/{nuevo}/guia-enviada").json() == {"ok": True, "quedan": 0}
+        assert con.execute("SELECT guia_enviada FROM ordenes WHERE id=?", (nuevo,)).fetchone()[0], "queda anotado cuándo"
+        sesion_de(c, "admin")
+        assert "Guías por mandar" not in c.get("/operaciones").text and "guía por mandar" not in c.get("/inicio").text
         con.close()
 
 

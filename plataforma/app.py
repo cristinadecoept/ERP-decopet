@@ -813,6 +813,7 @@ async def puerta(request: Request, call_next):
 COLUMNAS = (
     ("productos", "precio_divisas", "REAL"),   # precio con descuento si paga en divisas (efectivo, Zelle, Binance…): Cristina, 15 nov
     ("mascotas", "fallecida", "TEXT"),   # el día que se anotó que falleció: no se felicita, no sale en mensajes; si no le queda ninguna, se pausan los repuestos
+    ("ordenes", "guia_enviada", "TEXT"),   # cuándo Cristina le mandó la guía al cliente (envío nacional ya llevado a la agencia)
     ("ordenes", "paga_el", "TEXT"),   # el cliente dijo que paga ese día: hasta entonces no sale en "con saldo pendiente"
     ("ordenes", "a_domicilio", "INTEGER NOT NULL DEFAULT 0"),   # envío nacional que la agencia lleva a la puerta del cliente, no a su oficina
     ("ordenes", "espera_aviso", "INTEGER NOT NULL DEFAULT 0"),
@@ -1302,6 +1303,7 @@ def inicio(request: Request, con=Depends(db)):
         "retrasadas": sum(1 for o in activas if any(a[0] == "retrasada" for a in o["alertas"])),
         "por_facturar": con.execute("""SELECT COUNT(*) FROM ordenes WHERE estado!='cancelada'
                                         AND (requiere_factura=1 OR canal='cashea') AND COALESCE(factura_hecha,0)=0""").fetchone()[0] if rol == "admin" else 0,
+        "guias": len(guias_por_mandar(con)) if rol in ("admin", "logistica") else 0,
         # envío nacional que nadie ha llevado a la oficina: se acumulan, no dependen del día prometido
         "por_llevar": con.execute("""SELECT COUNT(*) FROM ordenes WHERE tipo_entrega='nacional' AND viaje_id IS NULL
                                      AND origen_excel=0 AND estado IN ('pendiente','en_ruta') AND """ + HAY_QUE_ENTREGAR("ordenes")).fetchone()[0] + len(packs_por_llevar(con)),
@@ -3003,10 +3005,37 @@ def saludo_nombre(con, cid):
     return f" {quien}" if quien else ""
 
 
+GUIAS_DESDE = "2026-12-08"   # lo llevado antes ya tenía su guía mandada (Cristina, 9 dic): la lista empieza con Jhoymar #9459
+
+
+def guias_por_mandar(con):
+    """Envíos nacionales que ya se llevaron a la agencia y a cuyo cliente todavía no se le mandó la guía: al marcarlos
+    entregados salían de Operaciones y había que buscarlos uno por uno (Cristina, 9 dic). Salen hasta 'Ya se la mandé'."""
+    out = []
+    for o in con.execute("""SELECT o.id, o.numero, o.agencia, o.ciudad, o.cliente_id, o.tipo_entrega, o.estado, o.fecha_entrega,
+                            c.nombre cliente, COALESCE(NULLIF(TRIM(o.receptor_telefono),''), c.telefono) telefono, v.despachador llevo
+                            FROM ordenes o LEFT JOIN clientes c ON c.id=o.cliente_id LEFT JOIN viajes_agencia v ON v.id=o.viaje_id
+                            WHERE o.tipo_entrega='nacional' AND o.estado='entregada' AND o.origen_excel=0
+                              AND o.guia_enviada IS NULL AND o.fecha_entrega >= ? ORDER BY o.fecha_entrega, o.id""", (GUIAS_DESDE,)):
+        d = dict(o); d["msj"] = mensaje_guia(con, d); out.append(d)
+    return out
+
+
 def mensaje_guia(con, o):
     """Envío nacional: el WhatsApp abre con el saludo para mandarle la guía. Es una plantilla: la guía la pega quien escribe."""
     if o.get("tipo_entrega") != "nacional" or o.get("estado") == "cancelada": return ""
     return f"¡Hoooola{saludo_nombre(con, o['cliente_id'])}! Aquí te envío tu guía para que le hagas seguimiento. Cuando te llegue, mándanos una foto 📸 y síguenos en Instagram @_decopet 💚"
+
+
+@app.post("/ordenes/{oid}/guia-enviada")
+def guia_enviada(request: Request, oid: int, con=Depends(db)):
+    """'Ya se la mandé': la guía de ese envío ya le llegó al cliente, sale de 'Guías por mandar'."""
+    if rol_de(request) not in ("admin", "logistica"): return JSONResponse({"ok": False}, status_code=403)
+    if not any(g["id"] == oid for g in guias_por_mandar(con)): return JSONResponse({"ok": False}, status_code=404)
+    con.execute("UPDATE ordenes SET guia_enviada=datetime('now','localtime') WHERE id=?", (oid,))
+    registrar(con, oid, uid_de(request), "guia", "Guía mandada al cliente")
+    con.commit()
+    return JSONResponse({"ok": True, "quedan": len(guias_por_mandar(con))})
 
 
 @app.get("/operaciones", response_class=HTMLResponse)
@@ -3161,7 +3190,7 @@ def operaciones(request: Request, cola: str = "hoy", tipo: str = "", agencia: st
             for t, col in (("orden", "orden_id"), ("pack", "pack_id"), ("prepagado", "prepagado_id")):
                 if k[col]: montajes[(t, k[col])] = k
     return render(request, "operaciones.html", montajes=montajes, seccion="operaciones", ventas_auto=ventas_automaticas(con), grupos=grupos, cola=cola, colas=colas, conteos=conteos, por_desp=por_desp, dia_res=dia_res, total=len(lista), hoy_iso=hoy, manana_iso=manana,
-                  por_llevar=por_llevar, por_agencia=por_agencia, viajes=viajes, tarifas_ag=tarifas_ag, oficinas_ag=oficinas_ag,
+                  guias=guias_por_mandar(con), por_llevar=por_llevar, por_agencia=por_agencia, viajes=viajes, tarifas_ag=tarifas_ag, oficinas_ag=oficinas_ag,
                   tipo=tipo, agencia=agencia, conteos_tipo=conteos_tipo, conteos_ag=conteos_ag, dia=dia, desp=desp, despachadores=despachadores, conteos_desp=conteos_desp, vista=vista, fecha_larga=fecha_larga, q=q)
 
 
