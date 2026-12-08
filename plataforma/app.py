@@ -8152,7 +8152,8 @@ def pagos_victor(con, hoy=None):
         ya = pagado(sem["id"], ult.isoformat())
         estado = "pagado" if ya and (hoy - ult).days <= 2 else ("hoy" if ult == hoy else "proximo")
         prox = ult + datetime.timedelta(days=7) if ult < hoy or ya else ult
-        out["sueldo"] = {"monto": sem["monto"], "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat()}
+        out["sueldo"] = {"monto": sem["monto"], "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat(),
+                         "prox_txt": f"{DIAS[prox.weekday()].lower()} {prox.day:02d}/{prox.month:02d}"}   # sin abreviar (Cristina, 9 dic)
     alq = next((c for c in comps if c["frecuencia"] in ("inicio_mes", "mensual") and "alquiler" in plano(c["nombre"])), None)
     if alq:
         ini = hoy.replace(day=1); fin = hoy.replace(day=calendar.monthrange(hoy.year, hoy.month)[1])

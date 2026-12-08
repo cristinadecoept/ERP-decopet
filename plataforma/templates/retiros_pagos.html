@@ -8,7 +8,7 @@
  {% if s.estado == 'pagado' %}<div class="tp-msj">{{ saludo }}, te acaban de pagar <b>${{ '%g'|format(s.monto) }}</b> semanales ✅</div>
  {% elif s.estado == 'hoy' %}<div class="tp-msj">Hoy te pagan <b>${{ '%g'|format(s.monto) }}</b> semanales</div>
  {% else %}<div class="tp-msj">Cobras <b>${{ '%g'|format(s.monto) }}</b> todos los {{ s.dia }}{{ '' if s.dia.endswith('s') else 's' }}</div>{% endif %}
- {% if s.estado != 'hoy' %}<div class="tp-sub">Próximo pago: {{ s.prox|dia }}</div>{% endif %}
+ {% if s.estado != 'hoy' %}<div class="tp-sub">Próximo pago: {{ s.prox_txt }}</div>{% endif %}
 </div>{% endif %}
 {% if a %}<div class="tarjeta tp-it{{ ' tp-ok' if a.estado == 'cobrado' }}">
  <div class="tp-tit">🏠 Tu alquiler</div>

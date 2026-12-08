@@ -5067,7 +5067,7 @@ def _():
         con.commit()
         viernes = datetime.date(2026, 12, 11); sabado = datetime.date(2026, 12, 12); martes = datetime.date(2026, 12, 8)
         assert A.pagos_victor(con, viernes)["sueldo"]["estado"] == "hoy", "el viernes sin pagar: hoy te pagan"
-        assert A.pagos_victor(con, martes)["sueldo"]["estado"] == "proximo"
+        assert A.pagos_victor(con, martes)["sueldo"]["estado"] == "proximo" and A.pagos_victor(con, martes)["sueldo"]["prox_txt"] == "viernes 11/12", "el día escrito completo"
         g = con.execute("INSERT INTO gastos (fecha,monto_usd,categoria,cuenta_id) VALUES ('2026-12-11',35,'Equipo',1)").lastrowid
         con.execute("INSERT INTO compromisos_pagos (compromiso_id,vence,gasto_id) VALUES (?,?,?)", (sem, "2026-12-11", g)); con.commit()
         assert A.pagos_victor(con, viernes)["sueldo"]["estado"] == "pagado" and A.pagos_victor(con, sabado)["sueldo"]["estado"] == "pagado", "te acaban de pagar"
