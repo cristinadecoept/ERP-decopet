@@ -252,7 +252,8 @@ def _entradas_de(con, oid):
 # los pedidos de hoy (o con algo agregado hoy) que todavía deben: el mismo filtro para el número del Inicio y para su lista
 POR_COBRAR_HOY = """o.estado!='cancelada' AND o.estado_pago NOT IN ('por_cobrar','reembolsada')
                          AND (substr(o.creado_en,1,10)=? OR EXISTS (SELECT 1 FROM orden_lineas l WHERE l.orden_id=o.id AND l.extra_en=?))
-                         AND o.total - (SELECT COALESCE(SUM(p.monto_usd),0) FROM pagos p WHERE p.orden_id=o.id AND p.estado='confirmado') > 0.009"""
+                         AND o.total - (SELECT COALESCE(SUM(p.monto_usd),0) FROM pagos p WHERE p.orden_id=o.id AND p.estado='confirmado') > 0.009
+                         AND COALESCE(o.paga_el,'') <= date('now','localtime')"""   # dijo que paga otro día (Cristina, 9 dic): no es de hoy
 
 def por_cobrar_de_hoy(con, h):
     """Lo que los pedidos de hoy (y lo que se les agregó hoy) todavía deben: se muestra aparte, no es venta hasta que entre."""
@@ -1308,7 +1309,7 @@ def inicio(request: Request, con=Depends(db)):
         "retrasadas": sum(1 for o in activas if any(a[0] == "retrasada" for a in o["alertas"])),
         "por_facturar": con.execute("""SELECT COUNT(*) FROM ordenes WHERE estado!='cancelada'
                                         AND (requiere_factura=1 OR canal='cashea') AND COALESCE(factura_hecha,0)=0""").fetchone()[0] if rol == "admin" else 0,
-        "guias": len(guias_por_mandar(con)) if rol in ("admin", "logistica") else 0,
+        "guias": guias_por_mandar(con) if rol in ("admin", "logistica") else [],   # cada una en su línea, con el WhatsApp y 'Ya se la mandé'
         "cobros": avisos_cobro(con) if rol == "admin" else [],
         # envío nacional que nadie ha llevado a la oficina: se acumulan, no dependen del día prometido
         "por_llevar": con.execute("""SELECT COUNT(*) FROM ordenes WHERE tipo_entrega='nacional' AND viaje_id IS NULL

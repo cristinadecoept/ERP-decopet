@@ -179,6 +179,10 @@ def _():
     con.execute("INSERT INTO ordenes (id,numero,cliente_id,estado,estado_pago,total,origen_excel,creado_en) VALUES (1,'#1',1,'pendiente','contra_entrega',60,0,? || ' 10:00')", (hoy,))
     con.execute("INSERT INTO ordenes (id,numero,cliente_id,estado,estado_pago,total,origen_excel,creado_en) VALUES (2,'#2',1,'pendiente','abonada',20,0,? || ' 10:00')", (hoy,))
     con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (2,'Zelle',15,15,'USD',?,'confirmado')", (hoy,))
+    # dijo que paga el resto otro día: no es por cobrar de hoy (Cristina, 9 dic: #9465 'paga el 19/12')
+    luego = (datetime.date.today() + datetime.timedelta(days=10)).isoformat()
+    con.execute("INSERT INTO ordenes (id,numero,cliente_id,estado,estado_pago,total,origen_excel,creado_en,paga_el) VALUES (3,'#3',1,'pendiente','abonada',123.6,0,? || ' 10:00',?)", (hoy, luego))
+    con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (3,'BNC Cashea',98.6,98.6,'USD',?,'confirmado')", (hoy,))
     con.commit()
     assert A.por_cobrar_de_hoy(con, hoy) == 65
     filas = A.cargar_ordenes(con, {"vista": "por_cobrar_hoy", "estado": "todas"}, "admin")
@@ -5164,7 +5168,10 @@ def _():
         t = c.get("/operaciones").text
         assert "Guías por mandar · 1" in t and "#G1" in t and "#G0" not in t, "solo lo llevado desde Jhoymar"
         assert "Aquí te envío tu guía" in unquote(t) and f"guiaMandada(this, {nuevo})" in t, "WhatsApp con el mensaje de la guía y el botón"
-        assert "1 guía por mandar" in c.get("/inicio").text
+        ini = c.get("/inicio").text
+        assert "Mandar la guía a Jhoana Guia · #G1" in ini and f"guiaMandada(this, {nuevo})" in ini, "en el Inicio sale el pedido, con el WhatsApp y 'Ya se la mandé'"
+        con.execute("UPDATE ordenes SET viaje_id=NULL WHERE tipo_entrega='nacional'"); con.commit()
+        assert "Guías por mandar · 1" in c.get("/operaciones").text, "sale aunque no haya nada por llevar a la agencia"
         sesion_de(c, "taller"); c.post(f"/ordenes/{nuevo}/guia-enviada", follow_redirects=False)
         assert con.execute("SELECT guia_enviada FROM ordenes WHERE id=?", (nuevo,)).fetchone()[0] is None, "el taller no"
         sesion_de(c, "logistica")
@@ -5172,7 +5179,7 @@ def _():
         assert c.post(f"/ordenes/{nuevo}/guia-enviada").json() == {"ok": True, "quedan": 0}
         assert con.execute("SELECT guia_enviada FROM ordenes WHERE id=?", (nuevo,)).fetchone()[0], "queda anotado cuándo"
         sesion_de(c, "admin")
-        assert "Guías por mandar" not in c.get("/operaciones").text and "guía por mandar" not in c.get("/inicio").text
+        assert "Guías por mandar" not in c.get("/operaciones").text and "Mandar la guía a" not in c.get("/inicio").text
         con.close()
 
 

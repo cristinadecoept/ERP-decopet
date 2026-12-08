@@ -16,9 +16,7 @@
  </form>
 </div>
 
-{% if (por_llevar or viajes) and 'coordinar' in puede %}
-{% set v_url = '/operaciones?cola=' ~ cola ~ '&dia=' ~ dia ~ qs %}
-{% if guias %}<details class="viajes" id="guias" open>
+{% if guias and 'coordinar' in puede %}<details class="viajes" id="guias" open>
  <summary>Guías por mandar · {{ guias|length }}</summary>
  <div class="viajes-cuerpo">{% for g in guias %}<div class="guia-ln">
   <span><b>{{ g.cliente }}</b> <span class="ln-num">{{ g.numero }}</span> <span class="mini">· {{ g.agencia or 'agencia' }}{% if g.ciudad %} {{ g.ciudad }}{% endif %} · {{ g.fecha_entrega|fecha }}{% if g.llevo %} · llevó {{ g.llevo }}{% endif %}</span></span>
@@ -30,6 +28,9 @@ async function guiaMandada(b, id){b.disabled=true;const r=await fetch('/ordenes/
  if(!j.ok){b.disabled=false;alert('No se pudo guardar.');return;}
  const d=document.getElementById('guias');b.closest('.guia-ln').remove();if(!j.quedan)d.remove();else d.querySelector('summary').textContent='Guías por mandar · '+j.quedan;}
 </script>{% endif %}
+{% if (por_llevar or viajes) and 'coordinar' in puede %}
+{% set v_url = '/operaciones?cola=' ~ cola ~ '&dia=' ~ dia ~ qs %}
+
 <details class="viajes" {{ 'open' if tipo=='nacional' }}>
  <summary>Llevar a la agencia{% if por_llevar %} · {{ por_llevar|length }} orden{{ 'es' if por_llevar|length!=1 }} esperando{% endif %}{% set sin_llevar = viajes|rejectattr('llevado_en')|list %}{% if sin_llevar %} · {{ sin_llevar|length }} viaje{{ 's' if sin_llevar|length!=1 }} por llevar{% endif %}</summary>
  <div class="viajes-cuerpo">
