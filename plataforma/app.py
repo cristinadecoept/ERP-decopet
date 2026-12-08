@@ -8019,16 +8019,17 @@ def facturas_por_hacer(con):
     """Las facturas fiscales que faltan (Cashea o el cliente la pidió), con lo que Victor necesita para hacerlas:
     datos del cliente, productos y montos (Cristina, 8 dic). Él pone el número y el día, y la orden queda hecha."""
     out = []
-    for o in con.execute("""SELECT o.id, o.numero, substr(o.creado_en,1,10) fecha, o.canal, o.subtotal, o.descuento, o.iva, o.delivery, o.total,
+    for o in con.execute("""SELECT o.id, o.numero, substr(o.creado_en,1,10) fecha, o.canal, o.ref_externa, o.subtotal, o.descuento, o.iva, o.delivery, o.total,
                             c.nombre quien, COALESCE(NULLIF(TRIM(c.cedula),''), NULLIF(TRIM(o.receptor_cedula),'')) cedula,
                             c.telefono, COALESCE(NULLIF(TRIM(c.correo),''), NULLIF(TRIM(o.receptor_correo),'')) correo
                             FROM ordenes o LEFT JOIN clientes c ON c.id=o.cliente_id
                             WHERE o.estado!='cancelada' AND (o.requiere_factura=1 OR o.canal='cashea') AND COALESCE(o.factura_hecha,0)=0
                             ORDER BY o.creado_en, o.id"""):
         d = dict(o)
-        d["lineas"] = [dict(l) for l in con.execute("""SELECT COALESCE(NULLIF(l.nombre,''), p.nombre) nombre, l.cantidad, l.total
+        d["lineas"] = [dict(l) for l in con.execute("""SELECT COALESCE(NULLIF(l.nombre,''), p.nombre) nombre, l.cantidad, l.precio, l.total
                        FROM orden_lineas l LEFT JOIN productos p ON p.id=l.producto_id
                        WHERE l.orden_id=? AND COALESCE(p.tipo,'producto')!='opcion' ORDER BY l.id""", (d["id"],))]
+        d["sub"] = round(sum(l["total"] or 0 for l in d["lineas"]), 2)
         out.append(d)
     return out
 
@@ -8055,7 +8056,11 @@ def retiros(request: Request, con=Depends(db)):
         d = (hoy + datetime.timedelta(days=i)).isoformat(); nom = dia_retiro(d, hoy)
         semana.append({"clave": d, "nombre": nom, "corto": nom if i < 2 else f"{DIAS[(hoy + datetime.timedelta(days=i)).weekday()][:3]} {d[8:].lstrip('0')}",
                        "llegan": [l for l in llegan if l["fecha"][:10] == d], "retiros": [f for f in filas if f["fecha"] == d]})
-    return render(request, "retiros.html", seccion="retiros", semana=semana)
+    u = quien_es(request)
+    if not (u and u["rol"] == "retiros"):   # Cristina mirando como él: el saludo es el de Victor igual
+        u = con.execute("SELECT nombre FROM usuarios WHERE rol='retiros' AND activo=1 ORDER BY id LIMIT 1").fetchone()
+    nombre = ((u["nombre"] if u else "") or "Víctor").split()[0]
+    return render(request, "retiros.html", seccion="retiros", semana=semana, saludo=nombre)
 
 
 @app.get("/retiros/facturas", response_class=HTMLResponse)

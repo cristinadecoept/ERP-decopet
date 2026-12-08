@@ -4946,6 +4946,7 @@ def _():
         assert "Laura Pagomovil" in t and "Sabina Finde" in t, "los de fin de semana salen todos"
         assert "Rosa Pagada" not in t, "un pick-up ya pagado entre semana lo entrega el taller, no Victor"
         import re as _re
+        assert "<h1>Hola, " in t and "<h1>Retiros</h1>" not in t, "lo saluda por su nombre"
         assert t.count('class="rt-panel"') >= 7 and f'data-d="{h}" class="act' in t, "un botón por día, y arranca en hoy"
         panel = lambda d: _re.search(r'<div class="rt-panel" data-d="' + d + r'".*?(?=<div class="rt-panel"|<script>)', t, _re.S).group(0)
         assert "Laura Pagomovil" in panel(finde.isoformat()) and "Rampa de finde" in panel(finde.isoformat()), "cada día muestra lo suyo"

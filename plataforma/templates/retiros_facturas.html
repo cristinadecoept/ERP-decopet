@@ -3,13 +3,21 @@
 {% if request.query_params.get('ok') %}<div class="cf-ok">Listo, anotada.</div>{% endif %}
 {% if not facturas %}<div class="vacio">No hay facturas por hacer.</div>{% endif %}
 {% if facturas %}
- {% for o in facturas %}<div class="tarjeta rt-dia rt-it">
-  <div class="rt-q"><b>{{ o.quien }}</b> <span class="mini">· {{ o.numero }} · {{ o.fecha|fecha }}{% if o.canal == 'cashea' %} · Cashea{% endif %}</span></div>
-  <div class="rt-datos"><span>C.I. / RIF</span><b>{{ o.cedula or 'falta' }}</b><span>Teléfono</span><b>{{ o.telefono or '—' }}</b><span>Correo</span><b>{{ o.correo or '—' }}</b></div>
-  {% for l in o.lineas %}<div class="rt-fl"><span>{{ l.cantidad|cant }}× {{ l.nombre }}</span><span>{{ l.total|usd }}</span></div>{% endfor %}
+ {% for o in facturas %}<div class="tarjeta rt-dia rt-it rt-fac">
+  <div class="rt-q"><b>{{ o.numero }}</b> <span class="mini">· {{ o.fecha|fecha }}{% if o.canal == 'cashea' %} · Cashea{% if o.ref_externa %} {{ o.ref_externa }}{% endif %}{% endif %}</span></div>
+  <h4>Cliente</h4>
+  <div class="rt-datos"><span>Nombre</span><b>{{ o.quien }}</b><span>Teléfono</span><b>{{ o.telefono or '—' }}</b><span>C.I. / RIF</span><b>{{ o.cedula or 'falta' }}</b><span>Correo</span><b>{{ o.correo or '—' }}</b></div>
+  <h4>Pedido</h4>
+  {% for l in o.lineas %}<div class="rt-prod"><b>{{ l.nombre }}</b>
+   <div class="rt-fl"><span>Precio</span><span>{{ l.precio|usd }}</span></div>
+   <div class="rt-fl"><span>Cantidad</span><span>{{ l.cantidad|cant }}</span></div>
+   <div class="rt-fl"><span>Total</span><span>{{ l.total|usd }}</span></div>
+  </div>{% endfor %}
+  <h4>Resumen</h4>
+  <div class="rt-fl"><span>Subtotal</span><span>{{ o.sub|usd }}</span></div>
   {% if o.descuento %}<div class="rt-fl"><span>Descuento</span><span>−{{ o.descuento|usd }}</span></div>{% endif %}
   {% if o.delivery %}<div class="rt-fl"><span>Delivery</span><span>{{ o.delivery|usd }}</span></div>{% endif %}
-  {% if o.iva %}<div class="rt-fl"><span>IVA</span><span>{{ o.iva|usd }}</span></div>{% endif %}
+  {% if o.iva %}<div class="rt-fl"><span>IVA (16%)</span><span>{{ o.iva|usd }}</span></div>{% endif %}
   <div class="rt-fl rt-tot"><span>Total</span><span>{{ o.total|usd }}</span></div>
   <div class="rt-fl"><span class="mini rt-tasa"></span><b class="rt-bs" data-usd="{{ o.total }}"></b></div>
   <form method="post" action="/retiros/factura/{{ o.id }}" class="rt-f">
