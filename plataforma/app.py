@@ -3104,6 +3104,7 @@ def operaciones(request: Request, cola: str = "hoy", tipo: str = "", agencia: st
     for o in lista:   # la hora que el despachador ya le dio al cliente (Mis entregas)
         k = f"prep:{o['rid']}" if o.get("es_prepagado") else (f"pack:{o['pack_id']}" if o.get("es_pack") else f"orden:{o['id']}")
         o["hora_avisada"] = horas_avisadas(con, [(k, max(o["fecha_op"], hoy))]).get(k)   # lo atrasado se lleva hoy
+        if o["hora_avisada"]: o["hora_avisada"] |= {"item": k, "para": max(o["fecha_op"], hoy)}
     for o in lista:   # volvió de la calle sin entregar: que se note, para no confundirlo con uno nuevo
         if o.get("id") and o["estado"] == "pendiente":
             h_ = con.execute("SELECT detalle, creado_en FROM historial WHERE orden_id=? AND accion='estado' ORDER BY id DESC LIMIT 1", (o["id"],)).fetchone()
@@ -7489,6 +7490,18 @@ def mis_entregas_hora(request: Request, item: str = Form(""), para: str = Form("
     con.execute("""INSERT INTO horas_avisadas (item, para, desde, hasta, despachador, avisado_en) VALUES (?,?,?,?,?,datetime('now','localtime'))
                    ON CONFLICT(item, para) DO UPDATE SET desde=excluded.desde, hasta=excluded.hasta, despachador=excluded.despachador, avisado_en=excluded.avisado_en""",
                 (item, para, desde, hasta, nombre))
+    con.commit()
+    return JSONResponse({"ok": True, "txt": horas_avisadas(con, [(item, para)])[item]["txt"]})
+
+
+@app.post("/operaciones/hora")
+def operaciones_hora(request: Request, item: str = Form(""), para: str = Form(""), desde: str = Form(""), hasta: str = Form(""), con=Depends(db)):
+    """Cristina cambia la hora que el despachador le había dado al cliente, cuando después cuadraron otra por el chat
+    (Alejandro, 8 dic: le dijeron 11 a 12:30 y quedaron a las 6 pm). No se le escribe al cliente: solo queda anotada."""
+    if rol_de(request) != "admin": return JSONResponse({"ok": False}, status_code=403)
+    if not re.fullmatch(r"\d{2}:\d{2}", desde or "") or not re.fullmatch(r"\d{2}:\d{2}", hasta or "") or hasta < desde: return JSONResponse({"ok": False}, status_code=400)
+    if not con.execute("UPDATE horas_avisadas SET desde=?, hasta=?, avisado_en=datetime('now','localtime') WHERE item=? AND para=?", (desde, hasta, item, para)).rowcount:
+        return JSONResponse({"ok": False}, status_code=404)
     con.commit()
     return JSONResponse({"ok": True, "txt": horas_avisadas(con, [(item, para)])[item]["txt"]})
 
