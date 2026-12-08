@@ -4900,6 +4900,61 @@ def _():
         assert con.execute("SELECT creado_en FROM packs WHERE orden_id=?", (o[0],)).fetchone()[0].startswith("2026-10-05")
         con.close()
 
+
+@prueba("Retiros (Victor): ve solo los pick-up de la semana, cobra solo efectivo, sabe qué grama llega y no entra a nada más")
+def _():
+    permitido, casa = A.PUERTAS["retiros"]
+    assert casa == "/retiros"
+    for ruta in ("/inicio", "/operaciones", "/ordenes", "/clientes", "/cashflow", "/finanzas", "/historial", "/configuracion", "/produccion", "/equipo", "/mis-entregas", "/packs"):
+        assert not ruta.startswith(permitido), f"Retiros puede abrir {ruta}"
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today(); h = hoy.isoformat()
+        pid = con.execute("SELECT id FROM productos WHERE sku='REP-G'").fetchone()[0]
+        def cli(n): return con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES (?,?,'04141234500')", (n, n.split()[0])).lastrowid
+        def orden(n, te, total, ep, forma, fecha=h):
+            oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,tipo_entrega,forma_pago_prevista,fecha_prometida,origen_excel)
+                                 VALUES (?,?,'pendiente',?,?,?,?,?,0)""", (f"#R{n}", cli(n), ep, total, te, forma, fecha)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Repuesto Grande',1,?,?)", (oid, pid, total, total))
+            return oid
+        o_ef = orden("Pedro Efectivo", "pickup", 24, "sin_pago", "Efectivo USD")
+        o_pm = orden("Laura Pagomovil", "pickup", 24, "sin_pago", "Pago Móvil VES")
+        o_ok = orden("Rosa Pagada", "pickup", 24, "pagada", "Zelle")
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,fecha,estado) VALUES (?,?,24,?,'confirmado')", (o_ok, "Zelle", h))
+        o_del = orden("Dario Delivery", "delivery", 29, "sin_pago", "Efectivo USD")
+        o_lejos = orden("Lejana Mes", "pickup", 24, "pagada", "Zelle", (hoy + datetime.timedelta(days=20)).isoformat())
+        # llegadas: grama un día cualquiera; Walter un día de semana (no sale) y un fin de semana (sí sale)
+        finde = hoy + datetime.timedelta(days=(5 - hoy.weekday()) % 7)
+        semana = next(hoy + datetime.timedelta(days=i) for i in range(7) if (hoy + datetime.timedelta(days=i)).weekday() < 5)
+        def llega(nombre, quien, tipo, dia):
+            con.execute("INSERT INTO produccion (cantidad,recibido,fecha_pedido,fecha_esperada,responsable,estado,pieza,tipo_pedido) VALUES (10,0,?,?,?,'en_proceso',?,?)",
+                        (h, dia.isoformat(), quien, nombre, tipo))
+        llega("Grama", "Yovanny", "proveedor", semana)
+        llega("Rampa de semana", "Walter", "produccion", semana)
+        llega("Rampa de finde", "Walter", "produccion", finde)
+        con.commit()
+        sesion_de(c, "retiros")
+        assert c.get("/ordenes", follow_redirects=False).headers["location"] == "/retiros"
+        t = c.get("/retiros").text
+        assert "Pedro Efectivo" in t and "Laura Pagomovil" in t and "Rosa Pagada" in t, "faltan pick-ups"
+        assert "Dario Delivery" not in t, "un delivery no es un retiro"
+        assert "Lejana Mes" not in t, "solo la semana"
+        assert "$24.00" in t and t.count("en efectivo") == 1, "solo se cobra lo que es en efectivo"
+        assert "Falta un pago" in t, "el que debe por otra forma sale avisado, sin monto"
+        assert "Grama" in t and "Rampa de finde" in t and "Rampa de semana" not in t, "llegadas: grama siempre, Walter solo fin de semana"
+        # marca que retiró y cobró el efectivo
+        c.post(f"/retiros/orden/{o_ef}/retiro", data={"cobre": "1"})
+        r = con.execute("SELECT estado, estado_pago FROM ordenes WHERE id=?", (o_ef,)).fetchone()
+        assert tuple(r) == ("entregada", "pagada"), tuple(r)
+        assert con.execute("SELECT forma, monto_usd FROM pagos WHERE orden_id=?", (o_ef,)).fetchone()[:] == ("Efectivo USD", 24)
+        # retiró sin pagar: queda entregada con el saldo pendiente
+        c.post(f"/retiros/orden/{o_pm}/retiro", data={})
+        assert con.execute("SELECT estado, estado_pago FROM ordenes WHERE id=?", (o_pm,)).fetchone()[:] == ("entregada", "sin_pago")
+        # no puede marcar un delivery
+        c.post(f"/retiros/orden/{o_del}/retiro", data={"cobre": "1"})
+        assert con.execute("SELECT estado FROM ordenes WHERE id=?", (o_del,)).fetchone()[0] == "pendiente"
+        con.close()
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

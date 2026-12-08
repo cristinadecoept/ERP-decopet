@@ -344,6 +344,9 @@ PERMISOS = {
     # El despachador SÍ ve dinero, pero solo el suyo: lo que se le debe por sus entregas.
     # No ve el de la empresa ni el de nadie más. Por eso es un rol aparte de Logística.
     "despachador": {"entregar", "mis_entregas", "incidencia"},
+    # Retiros (Victor, 8 dic): atiende a los que vienen a buscar su pedido. Ve quién viene, qué se lleva y cuánto cobrar en
+    # efectivo; marca que retiró. Solo entra a /retiros: lo demás del ERP (y la plata de la empresa) no lo ve.
+    "retiros": {"entregar"},
     "invitado": set(),      # nadie conectado: no puede hacer nada hasta entrar
     "ninguno": set(),       # está en el equipo (la nómina) pero no entra al ERP
     "sistema": set(),
@@ -705,6 +708,7 @@ def db():
 PUERTAS = {
     "taller":      (("/taller", "/inventario", "/static", "/fotos", "/ver-como", "/favicon", "/salir", "/entrar"), "/taller"),
     "despachador": (("/mis-entregas", "/tarifas", "/ordenes/", "/viajes/", "/static", "/fotos", "/ver-como", "/favicon", "/salir", "/entrar"), "/mis-entregas"),
+    "retiros":     (("/retiros", "/static", "/fotos", "/ver-como", "/favicon", "/salir", "/entrar"), "/retiros"),
     # Logística coordina y entrega: ve órdenes, clientes y despachos, nunca plata. Del catálogo ve el precio de venta
     # (el mismo que ve al crear una orden), sin costos ni márgenes y sin poder cambiar nada (Cristina, 8 nov).
     # Lista cerrada: una página nueva no la ve hasta que se agregue aquí a propósito.
@@ -5257,12 +5261,13 @@ def equipo_pagar(request: Request, nombre: str = Form(...), que: str = Form("Qui
 # ------------------------------------------------------------------ EQUIPO: cada persona, su acceso al ERP y su nómina
 # Una sola lista (la tabla usuarios): quien entra al ERP, quien está en la nómina, o las dos cosas. En el servidor se
 # entra con el correo (Cloudflare manda el código) y la lista de correos que Cloudflare deja pasar se arma desde aquí.
-ACCESOS = {"admin": "Administradora", "logistica": "Logística", "taller": "Taller", "despachador": "Despachador"}
+ACCESOS = {"admin": "Administradora", "logistica": "Logística", "taller": "Taller", "despachador": "Despachador", "retiros": "Retiros (pick-up)"}
 QUE_VE = {
     "admin": "Todo: ventas, dinero, cajas, configuración y el equipo.",
     "logistica": "Órdenes, clientes, despachos, inventario, packs y seguimientos. Ve los cobros de cada orden, no el dinero de la empresa.",
     "taller": "Su pantalla de producción y el inventario. Nada de clientes, órdenes ni dinero.",
     "despachador": "Sus entregas, lo que se le debe y las tarifas de delivery. No ve las de los demás.",
+    "retiros": "Quién viene a retirar en la semana, qué se lleva y cuánto cobrar en efectivo; qué grama llega. Nada más.",
 }
 CORREO_OK = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 TABLAS_DESPACHADOR = ("ordenes", "entregas_repuesto", "movimientos", "repuestos_prepagados", "pagos_despachador",
@@ -7892,6 +7897,105 @@ def ruta_despachador(con, nombre, hoy):
     for f in filas:   # lo que el cliente debe de un pedido que no sale (un pack para después): se cobra en esta misma visita
         if f["kind"] != "orden": f["tambien_cobrar"] = deudas_sin_entrega(con, f["cid"])
     return filas
+
+
+def retiros_semana(con, hoy=None):
+    """Lo que vienen a retirar al taller, de lo atrasado hasta 7 días adelante (Victor, 8 dic): pedidos pick-up, retiros de
+    pack y repuestos prepagados programados para retirar. Del dinero solo va lo que hay que cobrar en EFECTIVO al entregar;
+    si falta un pago de otra forma, solo se avisa, sin monto."""
+    hoy = hoy or datetime.date.today(); hasta = (hoy + datetime.timedelta(days=6)).isoformat()
+    filas = []
+    def cli(cid):
+        c = con.execute("SELECT nombre, telefono FROM clientes WHERE id=?", (cid,)).fetchone()
+        return {"quien": c["nombre"] if c else "", "telefono": c["telefono"] if c else None}
+    for o in con.execute("""SELECT o.id, o.numero, o.total, o.estado_pago, o.forma_pago_prevista, o.cliente_id cid, o.notas_entrega,
+                            COALESCE(o.fecha_prometida, substr(o.creado_en,1,10)) fecha,
+                            NULLIF(TRIM(o.receptor_nombre),'') recibe, NULLIF(TRIM(o.receptor_telefono),'') recibe_tel, o.receptor_cedula recibe_ced
+                            FROM ordenes o WHERE o.tipo_entrega='pickup' AND o.estado IN ('pendiente','en_ruta') AND o.origen_excel=0
+                              AND COALESCE(o.espera_aviso,0)=0 AND """ + HAY_QUE_ENTREGAR() + """
+                              AND COALESCE(o.fecha_prometida, substr(o.creado_en,1,10)) <= ? ORDER BY fecha, o.id""", (hasta,)):
+        d = dict(o)
+        pagado = con.execute("SELECT COALESCE(SUM(monto_usd),0) FROM pagos WHERE orden_id=? AND estado='confirmado'", (d["id"],)).fetchone()[0]
+        falta = round((d["total"] or 0) - pagado, 2) if d["estado_pago"] in ("contra_entrega", "sin_pago", "abonada", "rechazado") else 0
+        forma = forma_por_cobrar(con, d["id"]) or d["forma_pago_prevista"] or ""
+        efectivo = d["estado_pago"] == "contra_entrega" or forma.startswith("Efectivo")
+        filas.append(cli(d["cid"]) | {"kind": "orden", "id": d["id"], "numero": d["numero"], "fecha": d["fecha"][:10],
+                     "recibe": d["recibe"], "recibe_tel": d["recibe_tel"], "recibe_ced": d["recibe_ced"],
+                     "que_lleva": lo_que_lleva(con, d["id"], lambda ya, n, t: f"{ya + 1}/{t}" if n <= 1 else f"{ya + 1}-{ya + n}/{t}")[0],
+                     "cobrar": falta if (falta > 0.009 and efectivo) else 0, "falta_pago": falta > 0.009 and not efectivo,
+                     "nota": (d["notas_entrega"] or "").strip() or None})
+    for k in cargar_packs(con):
+        if k["saldo"] > 0 and k["fecha_programada"] and k["fecha_programada"] <= hasta and (k["tipo_programado"] or k["tipo_entrega"]) == "pickup":
+            que, pos = repuesto_de_pack(k, con)
+            filas.append(cli(k["cliente_id"]) | {"kind": "pack", "id": k["id"], "numero": k["orden"], "fecha": k["fecha_programada"][:10],
+                         "recibe": (k["retira_nombre"] or "").strip() or None, "recibe_tel": (k["retira_telefono"] or "").strip() or None,
+                         "recibe_ced": (k["retira_cedula"] or "").strip() or None,
+                         "que_lleva": f"{que} · {pos} del pack", "cobrar": 0, "falta_pago": False, "nota": (k["nota_programada"] or "").strip() or None})
+    for r in cargar_prepagados(con):
+        if r["fecha_programada"] and r["fecha_programada"] <= hasta and r["tipo_entrega"] == "pickup":
+            filas.append(cli(r["cliente_id"]) | {"kind": "prep", "id": r["id"], "numero": r["orden"], "fecha": r["fecha_programada"][:10],
+                         "recibe": None, "recibe_tel": None, "recibe_ced": None, "que_lleva": f"1× Repuesto {r['tamano'] or ''}".strip(),
+                         "cobrar": 0, "falta_pago": False, "nota": None})
+    filas.sort(key=lambda f: (f["fecha"], f["quien"]))
+    return filas
+
+
+def llegadas_semana(con, hoy=None):
+    """Qué llega al taller en los próximos 7 días, para que Victor sepa (no marca nada): la grama siempre; lo que
+    trae Walter (producción) solo si llega sábado o domingo (Cristina, 8 dic). Sin costos."""
+    hoy = hoy or datetime.date.today(); hasta = (hoy + datetime.timedelta(days=6)).isoformat()
+    out = []
+    for r in con.execute("""SELECT pr.cantidad - pr.recibido faltan, pr.fecha_esperada fecha, COALESCE(pr.pieza, p.nombre) nombre, pr.responsable,
+                            COALESCE(pr.tipo_pedido,'produccion') tipo FROM produccion pr LEFT JOIN productos p ON p.id=pr.producto_id
+                            WHERE pr.estado='en_proceso' AND pr.fecha_esperada BETWEEN ? AND ? AND pr.cantidad > pr.recibido
+                            ORDER BY pr.fecha_esperada, pr.id""", (hoy.isoformat(), hasta)):
+        d = dict(r)
+        grama = "grama" in plano(d["nombre"] or "")
+        finde = datetime.date.fromisoformat(d["fecha"][:10]).weekday() >= 5
+        if grama or (d["tipo"] == "produccion" and finde): out.append(d)
+    return out
+
+
+def dia_retiro(fecha_iso, hoy):
+    """'Hoy', 'Mañana', 'Atrasado' o 'Jueves 10'."""
+    f = datetime.date.fromisoformat(fecha_iso[:10])
+    if f < hoy: return "Atrasado"
+    if f == hoy: return "Hoy"
+    if f == hoy + datetime.timedelta(days=1): return "Mañana"
+    return f"{DIAS[f.weekday()]} {f.day}"
+
+
+@app.get("/retiros", response_class=HTMLResponse)
+def retiros(request: Request, con=Depends(db)):
+    """La pantalla de Victor: quién viene a retirar esta semana y qué grama llega."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    hoy = datetime.date.today()
+    filas = retiros_semana(con, hoy); llegan = llegadas_semana(con, hoy)
+    dias = {}
+    for f in filas: dias.setdefault(dia_retiro(f["fecha"], hoy), []).append(f)
+    lleg = {}
+    for l in llegan: lleg.setdefault(dia_retiro(l["fecha"], hoy), []).append(l)
+    return render(request, "retiros.html", seccion="retiros", dias=dias, llegan=lleg, hoy=hoy)
+
+
+@app.post("/retiros/{kind}/{rid}/retiro")
+def retiro_hecho(request: Request, kind: str, rid: int, cobre: str = Form(""), con=Depends(db)):
+    """Victor marca que el cliente ya retiró. Si había que cobrar en efectivo y lo cobró, entra como pago en efectivo.
+    Solo lo que de verdad está en su lista (pick-up de esta semana): no puede marcar un delivery ni otra cosa."""
+    if rol_de(request) not in ("retiros", "admin"): return RedirectResponse("/inicio", status_code=303)
+    f = next((x for x in retiros_semana(con) if x["kind"] == kind and x["id"] == rid), None)
+    if not f: return RedirectResponse("/retiros", status_code=303)
+    uid = uid_de(request)
+    if kind == "orden":
+        monto = f"{f['cobrar']:.2f}" if (f["cobrar"] and cobre == "1") else ""
+        cambiar_estado(request, rid, estado="entregada", motivo="", monto_recibido=monto, moneda_recibida="USD", fecha="",
+                       forma_recibida="", forma_otro="", con=con)
+    elif kind == "pack":
+        k = next((x for x in cargar_packs(con) if x["id"] == rid), None)
+        entregar_pack(con, rid, uid, cuantos=str((k or {}).get("retiro_programado") or 1), tipo_entrega="pickup"); con.commit()
+    elif kind == "prep":
+        entregar_prepagado(con, rid, uid, tipo_entrega="pickup"); con.commit()
+    return RedirectResponse("/retiros?ok=1", status_code=303)
 
 
 def lugar_agencia(o):
