@@ -30,12 +30,16 @@
    <span class="mini mono">{{ p.correo or (p.usuario if not por_correo else '') or 'sin correo' }}</span></span>
   <span class="eqp-acc">{% if p.activo %}<span class="pago pagada">{{ ACCESOS.get(p.rol, p.rol) }}</span>{% if p.rol=='despachador' and p.despachador and p.despachador != p.nombre %}<span class="mini">{{ p.despachador }}</span>{% endif %}
    {% else %}<span class="pago sin_pago">Sin acceso</span>{% endif %}{% if p.nomina %}<span class="mini">en la nómina</span>{% endif %}</span>
-  <span class="eqp-est mini">{% if p.bloqueado %}<span class="ln-alerta">bloqueado: probó mal la clave</span>{% elif p.conectado %}<span><span class="eqp-on"></span>conectado ahora</span>{% elif p.visto %}abrió el ERP {{ p.visto|fecha(true) }}{% elif p.activo %}nunca ha entrado{% endif %}
+  <span class="eqp-est mini">{% if tg_bot and p.telegram_chat %}<span class="tg-ok" title="Le llegan los avisos por Telegram">✈︎ Telegram</span>{% endif %}{% if p.bloqueado %}<span class="ln-alerta">bloqueado: probó mal la clave</span>{% elif p.conectado %}<span><span class="eqp-on"></span>conectado ahora</span>{% elif p.visto %}abrió el ERP {{ p.visto|fecha(true) }}{% elif p.activo %}nunca ha entrado{% endif %}
    {% if p.activo and por_correo and not p.correo %}<span class="ln-alerta">falta su correo: no puede entrar</span>{% endif %}</span>
   <span class="btn sec chico eqp-cambiar">Cambiar</span>
  </summary>
  <div class="eqp-cuerpo">
   {{ ficha(p) }}
+  {% if tg_bot %}<div class="tg-eq">{% if p.telegram_chat %}<span class="pago pagada">Telegram conectado</span>
+   <form method="post" action="/equipo/persona/{{ p.id }}/telegram-quitar"><button class="btn sec chico">Desconectar</button></form>
+   {% elif p.tg_link %}<span class="mini">Telegram:</span><a class="btn chico" href="https://wa.me/?text={{ ('Toca este link para recibir los avisos de Decopet en Telegram: ' ~ p.tg_link)|urlencode }}" target="_blank" rel="noreferrer">Mandarle el link por WhatsApp ↗</a>
+   <button type="button" class="btn sec chico" onclick="navigator.clipboard.writeText('{{ p.tg_link }}');this.textContent='Copiado ✓'">Copiar link</button>{% endif %}</div>{% endif %}
   {% if p.activo or p.bloqueado %}<div class="eqp-otras">
    {% if p.activo and not (yo and yo.id == p.id) %}<form method="post" action="/equipo/persona/{{ p.id }}/cerrar-sesion"><button class="btn sec chico">Cerrar su sesión</button></form>{% endif %}
    {% if p.bloqueado %}<form method="post" action="/equipo/persona/{{ p.id }}/desbloquear"><button class="btn sec chico">Desbloquear</button></form>{% endif %}

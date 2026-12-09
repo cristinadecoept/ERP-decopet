@@ -881,6 +881,7 @@ COLUMNAS = (
     ("usuarios", "correo", "TEXT"),        # con el que entra por Cloudflare (en el servidor no hay claves del ERP)
     ("usuarios", "nomina", "INTEGER NOT NULL DEFAULT 0"), ("usuarios", "sueldo_mes", "REAL"),   # está en la nómina de Equipo
     ("usuarios", "visto_en", "TEXT"),      # la última vez que abrió algo del ERP
+    ("usuarios", "telegram_chat", "TEXT"), ("usuarios", "telegram_codigo", "TEXT"),   # a dónde le llegan los avisos de Telegram
     ("repuestos_prepagados", "agencia", "TEXT"),
     ("repuestos_prepagados", "delivery", "REAL NOT NULL DEFAULT 0"),
     ("repuestos_prepagados", "delivery_forma", "TEXT"),
@@ -1507,7 +1508,8 @@ def inicio(request: Request, con=Depends(db)):
                        FROM produccion pr WHERE pr.estado!='cancelado' AND pr.costo IS NOT NULL
                        AND pr.costo - COALESCE((SELECT SUM(a.monto) FROM abonos_produccion a WHERE a.produccion_id=pr.id),0) > 0.009""").fetchone()
     c["prov_debe"] = d["monto"]; c["prov_n"] = d["n"]
-    return render(request, "inicio.html", seccion="inicio", c=c, v=v, prom=prom, disponible=disponible, fecha_larga=fecha_larga(), serie=serie, tipos=tipos, hoy_lista=hoy_lista, bajos=bajos, llega=llega, proximos=proximos, seg=seg_resumen, pagos_pend=pagos_pend, cuentas_act=cuentas_act, armados=armados, n_armados=n_armados, avisos_taller=avisos_taller, RESULTADOS=RESULTADOS, RPT=RESULTADOS_POR_TIPO, hoy_iso=datetime.date.today().isoformat(), err=request.query_params.get("err"))
+    avisar = avisos_rapidos(con) if rol == "admin" and tg_config(con)["bot"] else None
+    return render(request, "inicio.html", seccion="inicio", avisar=avisar, c=c, v=v, prom=prom, disponible=disponible, fecha_larga=fecha_larga(), serie=serie, tipos=tipos, hoy_lista=hoy_lista, bajos=bajos, llega=llega, proximos=proximos, seg=seg_resumen, pagos_pend=pagos_pend, cuentas_act=cuentas_act, armados=armados, n_armados=n_armados, avisos_taller=avisos_taller, RESULTADOS=RESULTADOS, RPT=RESULTADOS_POR_TIPO, hoy_iso=datetime.date.today().isoformat(), err=request.query_params.get("err"))
 
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
@@ -3737,6 +3739,7 @@ def configuracion(request: Request, con=Depends(db), ok: str = "", err: str = ""
                   ciclo=CICLO_REPUESTO, viejos=VIEJOS_POR_DIA, iva=round(IVA * 100, 2),
                   clave=val("clave_resultados"), ventas_auto=val("ventas_auto", "0") == "1",
                   cashflow_desde=val("cashflow_desde"),
+                  tg_bot=tg_config(con)["bot"],
                   respaldos=lista_respaldos(), ok=ok, err=err,
                   eliminadas=con.execute("""SELECT e.numero, e.cliente, e.total, e.eliminada_en, u.nombre quien FROM ordenes_eliminadas e
                                             LEFT JOIN usuarios u ON u.id=e.eliminada_por ORDER BY e.id DESC LIMIT 20""").fetchall())
@@ -3899,6 +3902,14 @@ async def configuracion_guardar(request: Request, con=Depends(db)):
         i = cifra(f.get("iva", ""))
         if i is not None and 0 <= i <= 100: poner("iva", str(round(i / 100, 4)))
         # el viaje a la agencia se edita en Logística › Tarifas, no aquí
+    elif bloque == "telegram":
+        if f.get("quitar"):
+            con.execute("DELETE FROM config WHERE clave LIKE 'telegram_%'"); con.execute("UPDATE usuarios SET telegram_chat=NULL"); con.commit()
+            return RedirectResponse("/configuracion?ok=1#telegram", status_code=303)
+        tok = (f.get("token") or "").strip()
+        r = tg_api(tok, "getMe") if re.fullmatch(r"\d+:[\w-]{20,}", tok) else {"ok": False}
+        if not r.get("ok"): return RedirectResponse("/configuracion?err=telegram#telegram", status_code=303)
+        poner("telegram_token", tok); poner("telegram_bot", r["result"]["username"]); poner("telegram_offset", "0")
     elif bloque == "empresa":
         poner("empresa", json.dumps({k: (f.get(k) or "").strip() for k, _ in EMPRESA_CAMPOS}, ensure_ascii=False))
     elif bloque == "erp":
@@ -5375,6 +5386,91 @@ def bloqueado(con, persona):
                        (persona["usuario"].strip().lower(), f"-{VENTANA_INTENTOS} minutes")).fetchone()[0] >= MAX_INTENTOS
 
 
+# ---------- Avisos por Telegram (Cristina, 10 dic): "Luisa está afuera", "Walter va llegando", "Montar a Ingrid…".
+# Cristina crea el bot y pega su clave en Configuración; cada persona se conecta una vez con su link desde Equipo.
+# El ERP está detrás de Cloudflare, así que Telegram no puede llamarlo: el ERP es el que le pregunta (getUpdates).
+
+def tg_api(token, metodo, datos=None):
+    """Una llamada a Telegram. Devuelve lo que contesta o {'ok': False} si no hubo forma (sin internet, clave mala)."""
+    import urllib.request
+    try:
+        req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{metodo}", data=json.dumps(datos or {}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=8) as r: return json.loads(r.read().decode())
+    except Exception as e:
+        try: return json.loads(e.read().decode())   # Telegram contesta el motivo aunque sea un error
+        except Exception: return {"ok": False, "description": str(e)[:200]}
+
+
+def tg_config(con):
+    v = {r[0]: r[1] for r in con.execute("SELECT clave, valor FROM config WHERE clave LIKE 'telegram_%'")}
+    return {"token": v.get("telegram_token") or "", "bot": v.get("telegram_bot") or "", "offset": int(v.get("telegram_offset") or 0)}
+
+
+def tg_sincronizar(con):
+    """Quien tocó su link le escribió '/start CODIGO' al bot: se le anota su chat y se le contesta."""
+    c = tg_config(con)
+    if not c["token"]: return
+    r = tg_api(c["token"], "getUpdates", {"offset": c["offset"] + 1 if c["offset"] else 0, "timeout": 0, "allowed_updates": ["message"]})
+    if not r.get("ok"): return
+    ultimo = c["offset"]
+    for u in r.get("result", []):
+        ultimo = max(ultimo, u.get("update_id", 0))
+        m = u.get("message") or {}; t = (m.get("text") or "").strip(); chat = (m.get("chat") or {}).get("id")
+        if not chat or not t.startswith("/start "): continue
+        p = con.execute("SELECT id, nombre FROM usuarios WHERE telegram_codigo=?", (t.split(" ", 1)[1].strip(),)).fetchone()
+        if not p: continue
+        con.execute("UPDATE usuarios SET telegram_chat=? WHERE id=?", (str(chat), p["id"]))
+        tg_api(c["token"], "sendMessage", {"chat_id": chat, "text": f"¡Listo, {p['nombre'].split()[0]}! Aquí te van a llegar los avisos de Decopet 💚"})
+    con.execute("INSERT INTO config (clave, valor) VALUES ('telegram_offset',?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor", (str(ultimo),))
+    con.commit()
+
+
+def tg_link(con, p):
+    """El link para conectarse; el código se inventa la primera vez y queda."""
+    bot = tg_config(con)["bot"]
+    if not bot: return None
+    cod = p.get("telegram_codigo")
+    if not cod:
+        cod = secrets.token_urlsafe(9).replace("-", "x").replace("_", "y")
+        con.execute("UPDATE usuarios SET telegram_codigo=? WHERE id=?", (cod, p["id"])); con.commit(); p["telegram_codigo"] = cod
+    return f"https://t.me/{bot}?start={cod}"
+
+
+def avisos_rapidos(con):
+    """Para el recuadro de Inicio: a quién se le puede avisar, y lo que cada despachador lleva hoy (para 'Montar a…')."""
+    gente = [dict(r) for r in con.execute("""SELECT id, nombre, rol FROM usuarios WHERE COALESCE(telegram_chat,'')!='' AND rol!='sistema'
+                                             ORDER BY CASE rol WHEN 'taller' THEN 0 ELSE 1 END, nombre""")]
+    montar = [{"quien": g["quien_lleva"], "cosas": texto_carga(g)} for g in salidas_de_hoy(con)
+              if not g["quien_lleva"].startswith(("Para ", "Sin despachador")) and texto_carga(g)]
+    return {"gente": gente, "montar": montar}
+
+
+@app.post("/avisos/enviar")
+async def avisos_enviar(request: Request, con=Depends(db)):
+    if not solo_admin(request): return JSONResponse({"ok": False}, status_code=403)
+    f = await request.form()
+    texto = (f.get("texto") or "").strip()[:500]
+    ids = [int(x) for x in f.getlist("para") if str(x).isdigit()]
+    c = tg_config(con)
+    if not texto or not ids or not c["token"]: return JSONResponse({"ok": False, "error": "Falta el aviso o a quién mandárselo."})
+    enviados, fallaron = [], []
+    for p in con.execute(f"SELECT id, nombre, telegram_chat FROM usuarios WHERE id IN ({','.join('?' * len(ids))})", ids):
+        r = tg_api(c["token"], "sendMessage", {"chat_id": p["telegram_chat"], "text": texto}) if p["telegram_chat"] else {"ok": False}
+        (enviados if r.get("ok") else fallaron).append(p["nombre"].split()[0])
+    con.execute("INSERT INTO avisos_enviados (texto, para, enviados, fallaron, usuario_id) VALUES (?,?,?,?,?)",
+                (texto, ",".join(map(str, ids)), ", ".join(enviados), ", ".join(fallaron), uid_de(request)))
+    con.commit()
+    return JSONResponse({"ok": bool(enviados), "enviados": enviados, "fallaron": fallaron})
+
+
+@app.post("/equipo/persona/{pid}/telegram-quitar")
+def equipo_telegram_quitar(request: Request, pid: int, con=Depends(db)):
+    if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
+    con.execute("UPDATE usuarios SET telegram_chat=NULL, telegram_codigo=NULL WHERE id=?", (pid,)); con.commit()
+    return RedirectResponse(f"/equipo?abrir={pid}#p{pid}", status_code=303)
+
+
 @app.get("/equipo", response_class=HTMLResponse)
 def equipo(request: Request, err: str = "", abrir: str = "", con=Depends(db)):
     """Todo el equipo en una pantalla: quién entra al ERP y qué ve, y la nómina. Solo Cristina."""
@@ -5383,6 +5479,10 @@ def equipo(request: Request, err: str = "", abrir: str = "", con=Depends(db)):
     personas = [dict(r) for r in con.execute("""SELECT * FROM usuarios WHERE rol!='sistema'
                                                 ORDER BY activo DESC, CASE rol WHEN 'admin' THEN 0 WHEN 'logistica' THEN 1
                                                 WHEN 'taller' THEN 2 WHEN 'despachador' THEN 3 ELSE 4 END, nombre""")]
+    tg_sincronizar(con)
+    if tg_config(con)["bot"]:   # quien se acaba de conectar ya sale conectado
+        chats = {r[0]: r[1] for r in con.execute("SELECT id, telegram_chat FROM usuarios")}
+        for p in personas: p["telegram_chat"] = chats.get(p["id"]); p["tg_link"] = None if p["telegram_chat"] else tg_link(con, p)
     ahora = datetime.datetime.now()
     for p in personas:
         visto = datetime.datetime.fromisoformat(p["visto_en"]) if p["visto_en"] else None
@@ -5403,7 +5503,7 @@ def equipo(request: Request, err: str = "", abrir: str = "", con=Depends(db)):
                 for r in con.execute("SELECT * FROM accesos_registro ORDER BY id DESC LIMIT 60")]
     return render(request, "equipo.html", seccion="equipo", personas=personas, gente=gente, hoy_iso=hoy.isoformat(),
                   falta_quincena=quincena_pendiente(con, hoy)[1], registro=registro, err=err, abrir=abrir,
-                  yo=quien_es(request), ACCESOS=ACCESOS, QUE_VE=QUE_VE, por_correo=CF_ACCESS.activo(),
+                  yo=quien_es(request), ACCESOS=ACCESOS, QUE_VE=QUE_VE, por_correo=CF_ACCESS.activo(), tg_bot=tg_config(con)["bot"],
                   cloudflare=cfg_json(con, "cloudflare_equipo", None) if CF_EQUIPO.configurado() else None,
                   despachadores_l=[r[0] for r in con.execute("SELECT nombre FROM despachadores ORDER BY activo DESC, nombre")],
                   CUENTAS=con.execute("""SELECT * FROM cuentas WHERE activa=1 AND tipo='operativa' AND moneda IN ('USD','VES')

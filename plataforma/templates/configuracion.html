@@ -6,6 +6,7 @@
 {% elif err == 'doc' %}<div class="cf-err">No elegiste ningún archivo.</div>
 {% elif err == 'enuso' %}<div class="cf-err">Esa categoría ya tiene gastos registrados. Si la borras, esos gastos se quedan sin decir de qué eran.</div>
 {% elif err == 'cat' %}<div class="cf-err">Falta el nombre de la categoría.</div>
+{% elif err == 'telegram' %}<div class="cf-err">Telegram no reconoció esa clave. Cópiala completa de @BotFather (empieza con números y dos puntos).</div>
 {% elif err %}<div class="cf-err">No se pudo hacer el respaldo. Revisa que iCloud esté conectado.</div>{% endif %}
 
 <div class="tarjeta cf-b">
@@ -52,6 +53,18 @@
   </div>
   <p><button class="btn chico">Guardar</button></p>
  </form>
+ </div>
+</div>
+
+<div class="tarjeta cf-b" id="telegram">
+ <h3>Avisos por Telegram</h3>
+ <div class="cf-cuerpo">
+ {% if tg_bot %}<p class="cf-d">Conectado con <b>@{{ tg_bot }}</b>. Cada persona se conecta desde Equipo.</p>
+  <form method="post" action="/configuracion/guardar" onsubmit="return confirm('¿Desconectar Telegram? Nadie va a recibir avisos hasta que lo vuelvas a conectar.')"><input type="hidden" name="bloque" value="telegram"><input type="hidden" name="quitar" value="1"><button class="btn sec chico">Desconectar</button></form>
+ {% else %}<ol class="tg-pasos"><li>En Telegram, busca <b>@BotFather</b> y escríbele <b>/newbot</b>.</li><li>Ponle de nombre <b>Decopet Taller</b> y un usuario que termine en <b>bot</b>.</li><li>Copia la clave que te da y pégala aquí.</li></ol>
+  <form method="post" action="/configuracion/guardar" class="cf-in"><input type="hidden" name="bloque" value="telegram">
+   <input name="token" type="password" autocomplete="off" placeholder="Clave del bot" required style="flex:1;min-width:0"><button class="btn chico">Conectar</button></form>
+ {% endif %}
  </div>
 </div>
 

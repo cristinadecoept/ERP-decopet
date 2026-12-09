@@ -348,3 +348,7 @@ CREATE TABLE IF NOT EXISTS horas_avisadas (item TEXT NOT NULL, para TEXT NOT NUL
 -- Sin REFERENCES a ordenes: la orden ya no existe, esto es lo que queda de ella.
 CREATE TABLE IF NOT EXISTS ordenes_eliminadas (id INTEGER PRIMARY KEY, orden_id INTEGER, numero TEXT, cliente TEXT, total REAL,
   detalle TEXT, eliminada_por INTEGER, eliminada_en TEXT DEFAULT (datetime('now','localtime')));
+
+-- Los avisos que Cristina le manda al equipo por Telegram desde Inicio ("Luisa está afuera").
+CREATE TABLE IF NOT EXISTS avisos_enviados (id INTEGER PRIMARY KEY, texto TEXT NOT NULL, para TEXT, enviados TEXT, fallaron TEXT,
+  usuario_id INTEGER, creado_en TEXT DEFAULT (datetime('now','localtime')));

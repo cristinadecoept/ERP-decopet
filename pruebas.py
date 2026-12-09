@@ -1580,6 +1580,50 @@ def _():
         assert "/static/insumos/tirro.svg" not in c.get("/inventario").text, "si hay foto real, la foto manda"
         con.close()
 
+@prueba("Avisos por Telegram: Cristina conecta el bot, el taller se conecta con su link y le llega 'Luisa está afuera'; nadie más puede mandar")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        llamadas, updates = [], []
+        def falso(token, metodo, datos=None):
+            llamadas.append((token, metodo, datos))
+            if metodo == "getMe": return {"ok": token.startswith("123:"), "result": {"username": "decopet_taller_bot"}}
+            if metodo == "getUpdates": return {"ok": True, "result": list(updates)}
+            return {"ok": True}
+        viejo = A.tg_api; A.tg_api = falso
+        try:
+            sesion_de(c, "admin")
+            assert "📣 Mandar un aviso" not in c.get("/inicio").text, "sin bot no sale el recuadro"
+            r = c.post("/configuracion/guardar", data={"bloque": "telegram", "token": "999:" + "x" * 30}, follow_redirects=False)
+            assert "err=telegram" in r.headers["location"]
+            c.post("/configuracion/guardar", data={"bloque": "telegram", "token": "123:" + "a" * 30})
+            assert "@decopet_taller_bot" in c.get("/configuracion").text
+            sesion_de(c, "taller"); sesion_de(c, "admin")
+            tid = con.execute("SELECT id FROM usuarios WHERE rol='taller'").fetchone()[0]
+            t = c.get("/equipo").text
+            cod = con.execute("SELECT telegram_codigo FROM usuarios WHERE id=?", (tid,)).fetchone()[0]
+            assert cod and f"t.me/decopet_taller_bot?start={cod}" in t
+            assert "Nadie se ha conectado todavía" in c.get("/inicio").text
+            updates.append({"update_id": 7, "message": {"text": f"/start {cod}", "chat": {"id": 555}}})
+            c.get("/equipo")
+            assert con.execute("SELECT telegram_chat FROM usuarios WHERE id=?", (tid,)).fetchone()[0] == "555"
+            assert any(m == "sendMessage" and d["chat_id"] == 555 and "Aquí te van a llegar" in d["text"] for _, m, d in llamadas)
+            updates.clear(); c.get("/equipo")
+            assert [d["offset"] for _, m, d in llamadas if m == "getUpdates"][-1] == 8, "no vuelve a leer lo que ya leyó"
+            t = c.get("/inicio").text
+            assert "📣 Mandar un aviso" in t and f'value="{tid}" checked' in t
+            j = c.post("/avisos/enviar", data={"texto": "📦 Luisa está afuera", "para": [str(tid)]}).json()
+            assert j["ok"] and len(j["enviados"]) == 1, j
+            assert llamadas[-1][1:] == ("sendMessage", {"chat_id": "555", "text": "📦 Luisa está afuera"})
+            assert con.execute("SELECT texto FROM avisos_enviados").fetchone()[0] == "📦 Luisa está afuera"
+            for rol in ("taller", "logistica"):
+                sesion_de(c, rol); n = len(llamadas)
+                r = c.post("/avisos/enviar", data={"texto": "hola", "para": [str(tid)]}, follow_redirects=False)
+                assert len(llamadas) == n and r.status_code in (303, 403), (rol, r.status_code)
+        finally:
+            A.tg_api = viejo
+        con.close()
+
 @prueba("Tarifas: cada zona sabe si es fuera de Caracas y la nueva orden lo trae para filtrar la lista")
 def _():
     with erp_de_prueba() as c:

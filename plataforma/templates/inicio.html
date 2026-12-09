@@ -52,6 +52,31 @@
 <label>Sale de</label><select name="cuenta_id" required><option value="" {{ 'selected' if not pg.cuenta_id }} disabled>¿De qué caja?</option>{% for cu in cuentas_act %}<option value="{{ cu.id }}" {{ 'selected' if cu.id==pg.cuenta_id }}>{{ cu.codigo }} · {{ cu.nombre }}</option>{% endfor %}</select><p style="margin:8px 0 0"><button class="btn chico">Registrar pago</button></p></form></details></div>{% endfor %}
 {% if not pend and not vencen %}<span class="mini">✓ Nada pendiente ahora mismo.</span>{% endif %}</div>
 
+{% if avisar %}<div class="tarjeta av-caja" id="avisar">
+ <h3>📣 Mandar un aviso</h3>
+ {% if avisar.gente %}
+ <div class="av-rap">
+  <button type="button" class="av-chip" onclick="avPon(' está afuera',true)">📦 … está afuera</button>
+  <button type="button" class="av-chip" onclick="avPon('🚚 Walter va llegando')">🚚 Walter va llegando</button>
+  {% for m in avisar.montar %}<button type="button" class="av-chip" onclick="avPon({{ ('🧰 Montar a ' ~ m.quien ~ ': ' ~ m.cosas)|tojson|forceescape }})">🧰 Montar a {{ m.quien }}</button>{% endfor %}
+ </div>
+ <form class="av-f" onsubmit="return avEnviar(this)">
+  <input name="texto" id="av-texto" placeholder="Escribe el aviso…" maxlength="500" autocomplete="off" required>
+  <div class="av-para">{% set hay_taller = avisar.gente|selectattr('rol','equalto','taller')|list %}{% for g in avisar.gente %}<label class="av-p"><input type="checkbox" name="para" value="{{ g.id }}" {{ 'checked' if g.rol=='taller' or not hay_taller }}><span>{{ g.nombre.split()[0] }}</span></label>{% endfor %}
+   <button class="btn chico">Enviar</button><span class="av-res mini" id="av-res"></span></div>
+ </form>
+ {% else %}<p class="mini">Nadie se ha conectado todavía. <a href="/equipo">Mándales su link desde Equipo →</a></p>{% endif %}
+</div>
+<script>
+function avPon(t,alInicio){const i=document.getElementById('av-texto');i.value=t;i.focus();const p=alInicio?0:t.length;i.setSelectionRange(p,p);document.getElementById('av-res').textContent='';}
+async function avEnviar(f){const b=f.querySelector('button'),r=document.getElementById('av-res');
+ if(!f.querySelector('[name=para]:checked')){r.textContent='Elige a quién.';return false;}
+ b.disabled=true;r.textContent='Enviando…';
+ try{const j=await (await fetch('/avisos/enviar',{method:'POST',body:new FormData(f)})).json();
+  r.textContent=j.ok?('Le llegó a '+j.enviados.join(' y ')+' ✓'+(j.fallaron.length?' · a '+j.fallaron.join(' y ')+' no':'')):(j.error||'No se pudo mandar. Revisa que Telegram esté conectado.');
+  if(j.ok)f.texto.value='';}catch(e){r.textContent='No se pudo mandar.';}
+ b.disabled=false;return false;}
+</script>{% endif %}
 {# ---------- 2 · HOY #}
 {% set COL = {'pickup':'#28563E','delivery':'#4A79A8','delivery_fuera':'#7FB3B0','nacional':'#E1782E','distribuidor':'#8E7CC3','otro':'#ABBABA'} %}
 {% set tot = c.hoy + c.packs %}

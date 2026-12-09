@@ -1851,3 +1851,19 @@ label.inv-sin{cursor:pointer;color:var(--verde-osc)}label.inv-sin input{display:
 @media(max-width:760px){.inv-p{gap:10px}.inv-ft{flex-basis:40px;width:40px;height:40px;border-radius:10px}.inv-sin{font-size:9px}}
 .inv-dib{cursor:pointer}.inv-dib img{object-fit:contain;padding:4px;box-sizing:border-box}.inv-dib input{display:none}span.inv-dib{cursor:default}
 @media(max-width:760px){.hoy-hero-cab i{text-align:left;align-self:auto;flex-basis:100%;margin-top:2px}}
+
+/* Avisos por Telegram: el recuadro de Inicio, los pasos de Configuración y lo de cada persona en Equipo */
+.av-caja h3{margin:0 0 12px}.av-rap{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.av-chip{border:1px solid var(--linea);background:var(--fondo);border-radius:99px;padding:7px 13px;font:inherit;font-size:13px;font-weight:600;color:var(--tinta);cursor:pointer}
+.av-chip:hover{border-color:var(--verde)}
+.av-f input[name=texto]{width:100%;font-size:15px;padding:11px 14px}
+.av-para{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.av-p{display:inline-flex;cursor:pointer;margin:0}.av-p input{display:none}
+.av-p span{border:1px solid var(--linea);border-radius:99px;padding:6px 12px;font-size:13px;font-weight:600;color:var(--tinta-2)}
+.av-p input:checked+span{background:var(--verde-osc);border-color:var(--verde-osc);color:#fff}
+.av-para .btn{margin-left:auto}.av-res{flex-basis:100%;text-align:right}
+.tg-pasos{margin:0 0 12px;padding-left:20px;font-size:13.5px;line-height:1.8}
+.tg-eq{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.tg-eq form{margin:0}
+.tg-ok{color:#229ED9;font-weight:600;margin-right:8px}
+@media(max-width:760px){.av-para .btn{margin-left:0;flex:1}.av-res{text-align:left}}
+.av-caja{margin-bottom:16px}
