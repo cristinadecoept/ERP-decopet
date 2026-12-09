@@ -1170,6 +1170,10 @@ def render(request, nombre, **ctx):
         try:
             con = sqlite3.connect(DB); ctx["casos_abiertos"] = con.execute("SELECT COUNT(*) FROM danados WHERE estado IN ('pendiente','reparando')").fetchone()[0]; con.close()
         except sqlite3.Error: ctx["casos_abiertos"] = 0
+    if rol == "admin":   # los botones de un toque al taller ('va llegando', 'está afuera') salen solo con Telegram conectado
+        try:
+            con = sqlite3.connect(DB); ctx["tg_on"] = bool(con.execute("SELECT 1 FROM config WHERE clave='telegram_bot' AND COALESCE(valor,'')!=''").fetchone()); con.close()
+        except sqlite3.Error: ctx["tg_on"] = False
     resp = tpl.TemplateResponse(nombre, ctx, headers={"Cache-Control": "no-store"})   # Safari guardaba paneles viejos
     # al salir de Resultados se cierra la sesión: si vuelve, pide la clave otra vez
     if not request.url.path.startswith(("/finanzas", "/historial")) and request.cookies.get("res_ok"):
@@ -1501,6 +1505,7 @@ def inicio(request: Request, con=Depends(db)):
         return " · ".join(f"{q}: {', '.join(v[:3])}" + (f" y {len(v) - 3} más" if len(v) > 3 else "")
                           for q, v in list(por_quien.items())[:3])
     c["llegan_hoy_de"] = de_quien("produccion"); c["llegan_prov_de"] = de_quien("proveedor")
+    c["llegan_quienes"] = list(dict.fromkeys(l["responsable"] for l in llega if l["responsable"]))[:3]
     c["atrasados"] = [dict(r) for r in con.execute("""SELECT COALESCE(pr.pieza, p.nombre) nombre, pr.cantidad - pr.recibido faltan, pr.responsable, pr.fecha_esperada
                        FROM produccion pr LEFT JOIN productos p ON p.id=pr.producto_id
                        WHERE pr.estado='en_proceso' AND pr.fecha_esperada IS NOT NULL AND pr.fecha_esperada < ? ORDER BY pr.fecha_esperada""", (h,))]
@@ -5437,13 +5442,70 @@ def tg_link(con, p):
     return f"https://t.me/{bot}?start={cod}"
 
 
+def tg_al_taller(con, texto, esperar=False, uid=None):
+    """Aviso a todo el taller conectado. Lo automático (Montar) se manda aparte para que el despachador no espere a Telegram;
+    lo que toca Cristina espera, para decirle a quién le llegó."""
+    c = tg_config(con)
+    gente = con.execute("SELECT nombre, telegram_chat FROM usuarios WHERE rol='taller' AND activo=1 AND COALESCE(telegram_chat,'')!=''").fetchall()
+    if not c["token"] or not gente: return []
+    def mandar():
+        return [p["nombre"].split()[0] for p in gente if tg_api(c["token"], "sendMessage", {"chat_id": p["telegram_chat"], "text": texto}).get("ok")]
+    if esperar or os.environ.get("DECOPET_PRUEBAS") == "1":
+        llego = mandar()
+        con.execute("INSERT INTO avisos_enviados (texto, para, enviados, usuario_id) VALUES (?, 'taller', ?, ?)", (texto, ", ".join(llego), uid))
+        return llego
+    con.execute("INSERT INTO avisos_enviados (texto, para, enviados) VALUES (?, 'taller', 'automático')", (texto,))
+    threading.Thread(target=mandar, daemon=True).start()
+    return []
+
+
+# El aviso solo dice qué pasó y lleva al ERP: lo que hay que montar, entregar o recibir se ve y se marca allá (Cristina, 10 dic).
+LINK_TALLER = "https://decopet-erp.win/taller"
+
+
+def aviso_montar(con, quien):
+    """'Ingrid acaba de pedir nuevas cosas…'. Si toca Montar en varios pedidos seguidos, les llega uno solo."""
+    texto = f"🧰 {quien} acaba de pedir nuevas cosas para llevarse.\nMíralas aquí 👉 {LINK_TALLER}"
+    if con.execute("SELECT 1 FROM avisos_enviados WHERE texto=? AND creado_en >= datetime('now','localtime','-3 minutes')", (texto,)).fetchone(): return
+    tg_al_taller(con, texto)
+
+
+def texto_afuera(con, item):
+    """'📦 Luisa está afuera · se lleva 1× Repuesto Grande', del pick-up de hoy (orden, retiro de pack o repuesto prepagado)."""
+    t, _, i = (item or "").partition(":")
+    ruta = {"orden": f"/taller/{i}/entregado", "pack": f"/taller/pack/{i}/entregado", "prepagado": f"/taller/prepagado/{i}/entregado"}.get(t)
+    p_ = next((x for x in pickups_de_hoy(con) if x.get("accion") == ruta), None) if ruta and i.isdigit() else None
+    if not p_ and t == "orden" and i.isdigit():   # viene antes del día que le tocaba
+        o = con.execute("SELECT COALESCE(NULLIF(c.nombre_pila,''), c.nombre) quien FROM ordenes o JOIN clientes c ON c.id=o.cliente_id WHERE o.id=?", (int(i),)).fetchone()
+        if o: p_ = {"quien": ((o["quien"] or "").split() or [""])[0], "que_lleva": lo_que_lleva(con, int(i), lambda ya, n, tot: "")[0]}
+    if not p_: return None
+    return (f"📦 {p_['quien']} está afuera" + (f" · se lleva {p_['que_lleva']}" if p_.get("que_lleva") else "")
+            + f"\nMárcalo como entregado aquí 👉 {LINK_TALLER}")
+
+
+@app.post("/avisos/taller")
+async def avisos_taller_enviar(request: Request, con=Depends(db)):
+    """Un toque de Cristina: 'Walter va llegando' (desde lo que llega hoy) o 'Luisa está afuera' (desde el pick-up en Operaciones)."""
+    if not solo_admin(request): return JSONResponse({"ok": False}, status_code=403)
+    f = await request.form()
+    if f.get("item"): texto = texto_afuera(con, f.get("item"))
+    elif f.get("llega"): texto = f"🚚 {f.get('llega').strip()[:60]} va llegando\nAnota lo que llegó aquí 👉 {LINK_TALLER}"
+    else: texto = None
+    if not texto: return JSONResponse({"ok": False, "error": "No se encontró."})
+    llego = tg_al_taller(con, texto, esperar=True, uid=uid_de(request)); con.commit()
+    return JSONResponse({"ok": bool(llego), "enviados": llego, "error": "" if llego else "Nadie del taller tiene Telegram conectado."})
+
+
 def avisos_rapidos(con):
-    """Para el recuadro de Inicio: a quién se le puede avisar, y lo que cada despachador lleva hoy (para 'Montar a…')."""
+    """Para el recuadro de Inicio: quién viene hoy a buscar ('Cliente afuera') y a quién se le puede escribir."""
     gente = [dict(r) for r in con.execute("""SELECT id, nombre, rol FROM usuarios WHERE COALESCE(telegram_chat,'')!='' AND rol!='sistema'
                                              ORDER BY CASE rol WHEN 'taller' THEN 0 ELSE 1 END, nombre""")]
-    montar = [{"quien": g["quien_lleva"], "cosas": texto_carga(g)} for g in salidas_de_hoy(con)
-              if not g["quien_lleva"].startswith(("Para ", "Sin despachador")) and texto_carga(g)]
-    return {"gente": gente, "montar": montar}
+    afuera = []   # quién viene hoy a buscar: se elige de la lista, sin escribir
+    for p_ in pickups_de_hoy(con):
+        r_ = p_.get("accion") or ""
+        m = re.match(r"/taller/(?:(pack|prepagado)/)?(\d+)/entregado", r_)
+        if m: afuera.append({"quien": p_["quien"], "que_lleva": p_.get("que_lleva") or "", "item": f"{m.group(1) or 'orden'}:{m.group(2)}"})
+    return {"gente": gente, "afuera": afuera}
 
 
 @app.post("/avisos/enviar")
@@ -8980,11 +9042,8 @@ def salidas_de_hoy(con, orden_id=None, pack_id=None, prepagado_id=None):
     return salidas
 
 
-@app.get("/taller", response_class=HTMLResponse)
-def taller_hoy(request: Request, con=Depends(db)):
-    """La pantalla del taller: qué hay que entregar en pick-up y qué debe llegar hoy.
-    A propósito muestra lo mínimo del cliente: el nombre de pila y qué se lleva. Ni teléfono, ni correo, ni montos."""
-    if not solo_taller(request): return RedirectResponse("/operaciones", status_code=303)
+def pickups_de_hoy(con):
+    """Los clientes que vienen hoy a buscar: el nombre de pila y qué se lleva (para el taller y para 'está afuera')."""
     hoy = datetime.date.today().isoformat()
     def cuenta(ya, n, total):
         """Cuál de todos se está llevando: 2/3, o 2-3/8 si se lleva varios de una vez."""
@@ -9014,6 +9073,16 @@ def taller_hoy(request: Request, con=Depends(db)):
                             "accion": f"/taller/prepagado/{r['id']}/entregado"})
     pickups = [p for p in pickups if (p["fecha"] or hoy) <= hoy]   # cada pick-up sale el día que le toca (y si se atrasa, sigue saliendo)
     pickups.sort(key=lambda x: (x["fecha"], x["quien"]))
+    return pickups
+
+
+@app.get("/taller", response_class=HTMLResponse)
+def taller_hoy(request: Request, con=Depends(db)):
+    """La pantalla del taller: qué hay que entregar en pick-up y qué debe llegar hoy.
+    A propósito muestra lo mínimo del cliente: el nombre de pila y qué se lleva. Ni teléfono, ni correo, ni montos."""
+    if not solo_taller(request): return RedirectResponse("/operaciones", status_code=303)
+    hoy = datetime.date.today().isoformat()
+    pickups = pickups_de_hoy(con)
 
     llegadas = con.execute("""SELECT pr.id, pr.cantidad, pr.recibido, pr.fecha_esperada, pr.responsable, pr.pieza, pr.descripcion,
                               COALESCE(NULLIF(pr.pieza,''), p.nombre) producto, p.requiere_color FROM produccion pr LEFT JOIN productos p ON p.id=pr.producto_id
@@ -9111,6 +9180,7 @@ def montar_uno(uid, con, tipo, id):
             if con.execute(f"SELECT 1 FROM cargas_taller WHERE {col}=?", (id,)).fetchone(): return   # ya se le había mandado
             con.execute(f"INSERT INTO cargas_taller (despachador, cosas, agencia, notas, pedido_por, {col}) VALUES (?,?,?,?,?,?)",
                         (g["quien_lleva"], g["cosas"] or None, g["agencia"] or None, "\n".join(g["notas"]) or None, uid, id))
+            aviso_montar(con, g["quien_lleva"])   # le suena al taller apenas el despachador lo pide
 
 
 @app.post("/taller/carga/{cid}/deshacer")

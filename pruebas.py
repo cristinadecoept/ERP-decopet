@@ -1,3 +1,4 @@
+import json
 #!/usr/bin/env python3
 """Pruebas del ERP Decopet — sobre todo del dinero.
 
@@ -1593,7 +1594,7 @@ def _():
         viejo = A.tg_api; A.tg_api = falso
         try:
             sesion_de(c, "admin")
-            assert "📣 Mandar un aviso" not in c.get("/inicio").text, "sin bot no sale el recuadro"
+            assert "📣 Avisar al taller" not in c.get("/inicio").text, "sin bot no sale el recuadro"
             r = c.post("/configuracion/guardar", data={"bloque": "telegram", "token": "999:" + "x" * 30}, follow_redirects=False)
             assert "err=telegram" in r.headers["location"]
             c.post("/configuracion/guardar", data={"bloque": "telegram", "token": "123:" + "a" * 30})
@@ -1603,7 +1604,8 @@ def _():
             t = c.get("/equipo").text
             cod = con.execute("SELECT telegram_codigo FROM usuarios WHERE id=?", (tid,)).fetchone()[0]
             assert cod and f"t.me/decopet_taller_bot?start={cod}" in t
-            assert "Nadie se ha conectado todavía" in c.get("/inicio").text
+            t = c.get("/inicio").text
+            assert "📦 Cliente afuera" in t and "✏️ Otro aviso" not in t, "sin nadie conectado no hay a quién escribirle"
             updates.append({"update_id": 7, "message": {"text": f"/start {cod}", "chat": {"id": 555}}})
             c.get("/equipo")
             assert con.execute("SELECT telegram_chat FROM usuarios WHERE id=?", (tid,)).fetchone()[0] == "555"
@@ -1611,7 +1613,8 @@ def _():
             updates.clear(); c.get("/equipo")
             assert [d["offset"] for _, m, d in llamadas if m == "getUpdates"][-1] == 8, "no vuelve a leer lo que ya leyó"
             t = c.get("/inicio").text
-            assert "📣 Mandar un aviso" in t and f'value="{tid}" checked' in t
+            assert "📣 Avisar al taller" in t and f'value="{tid}" checked' in t
+            assert 'onsubmit="avEnviar(this);return false"' in t, "el formulario no puede recargar la página: avEnviar es async y devuelve una promesa"
             j = c.post("/avisos/enviar", data={"texto": "📦 Luisa está afuera", "para": [str(tid)]}).json()
             assert j["ok"] and len(j["enviados"]) == 1, j
             assert llamadas[-1][1:] == ("sendMessage", {"chat_id": "555", "text": "📦 Luisa está afuera"})
@@ -1619,6 +1622,57 @@ def _():
             for rol in ("taller", "logistica"):
                 sesion_de(c, rol); n = len(llamadas)
                 r = c.post("/avisos/enviar", data={"texto": "hola", "para": [str(tid)]}, follow_redirects=False)
+                assert len(llamadas) == n and r.status_code in (303, 403), (rol, r.status_code)
+        finally:
+            A.tg_api = viejo
+        con.close()
+
+@prueba("Avisos al taller: Montar llega solo; 'Está afuera' en cada pick-up de Operaciones y 'Walter va llegando' en lo que llega hoy, con un toque de Cristina")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today().isoformat(); yo = A.DESPACHADORES[0]
+        llamadas = []
+        viejo = A.tg_api; A.tg_api = lambda t, m, d=None: llamadas.append((m, d)) or {"ok": True, "result": []}
+        try:
+            sesion_de(c, "taller")
+            con.execute("UPDATE usuarios SET telegram_chat='777' WHERE rol='taller'")
+            for k, v in (("telegram_token", "123:" + "a" * 30), ("telegram_bot", "decopet_taller_bot")):
+                con.execute("INSERT INTO config (clave,valor) VALUES (?,?) ON CONFLICT(clave) DO UPDATE SET valor=excluded.valor", (k, v))
+            pid = con.execute("INSERT INTO productos (sku,nombre,tipo,precio) VALUES ('AUTO1','Porche Aviso','producto',90)").lastrowid
+            cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Luisa Marín','Luisa','04140000001')").lastrowid
+            oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida)
+                                 VALUES ('#A1',?,'pendiente','pagada',90,0,'delivery',?,?)""", (cid, yo, hoy)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Porche Aviso',1,90,90)", (oid, pid))
+            pk = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,fecha_prometida)
+                                VALUES ('#A2',?,'pendiente','pagada',90,0,'pickup',?)""", (cid, hoy)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Porche Aviso',1,90,90)", (pk, pid))
+            con.commit()
+            sesion_de(c, "despachador"); c.post("/mis-entregas/montar", data={"item": f"orden:{oid}"})
+            msj = [d for m, d in llamadas if m == "sendMessage"]
+            assert msj == [{"chat_id": "777", "text": f"🧰 {yo} acaba de pedir nuevas cosas para llevarse.\nMíralas aquí 👉 https://decopet-erp.win/taller"}], msj
+            oid2 = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida)
+                                  VALUES ('#A3',?,'pendiente','pagada',90,0,'delivery',?,?)""", (cid, yo, hoy)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Porche Aviso',1,90,90)", (oid2, pid)); con.commit()
+            c.post("/mis-entregas/montar", data={"item": f"orden:{oid}"}); c.post("/mis-entregas/montar", data={"item": f"orden:{oid2}"})
+            assert len([1 for m, _ in llamadas if m == "sendMessage"]) == 1, "varios Montar seguidos: un solo aviso"
+            assert con.execute("SELECT COUNT(*) FROM cargas_taller").fetchone()[0] == 2, "y en su pantalla salen los dos"
+            con.execute("""INSERT INTO produccion (cantidad,recibido,fecha_pedido,fecha_esperada,responsable,estado,pieza,tipo_pedido)
+                           VALUES (12,0,?,?,'Walter','en_proceso','Rampa Nueva','produccion')""", (hoy, hoy)); con.commit()
+            sesion_de(c, "admin")
+            t = c.get("/operaciones?cola=hoy").text
+            assert f"avTaller(this,{{item:'orden:{pk}'}})" in t and "📦 Está afuera" in t, "cada pick-up con su botón"
+            j = c.post("/avisos/taller", data={"item": f"orden:{pk}"}).json()
+            assert j["ok"] and llamadas[-1] == ("sendMessage", {"chat_id": "777", "text": "📦 Luisa está afuera · se lleva 1× Porche Aviso\nMárcalo como entregado aquí 👉 https://decopet-erp.win/taller"}), (j, llamadas[-1])
+            t = c.get("/inicio").text
+            caja = t.split('id="avisar"')[1].split("<script>")[0]
+            assert f"avTaller(this,{{item:'orden:{pk}'}})\"><b>Luisa</b>" in caja and "04140000001" not in caja and "Montar a" not in caja, "Cliente afuera: se elige de los pick-ups de hoy; Montar no va aquí"
+            assert 'avTaller(this,{llega:&#34;Walter&#34;})' in t and "🚚 Walter va llegando" in t, "el botón va en la línea de lo que llega"
+            c.post("/avisos/taller", data={"llega": "Walter"})
+            assert llamadas[-1] == ("sendMessage", {"chat_id": "777", "text": "🚚 Walter va llegando\nAnota lo que llegó aquí 👉 https://decopet-erp.win/taller"})
+            for rol in ("taller", "logistica", "despachador"):
+                sesion_de(c, rol); n = len(llamadas)
+                r = c.post("/avisos/taller", data={"llega": "Walter"}, follow_redirects=False)
                 assert len(llamadas) == n and r.status_code in (303, 403), (rol, r.status_code)
         finally:
             A.tg_api = viejo

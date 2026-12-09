@@ -265,3 +265,15 @@ function ubicarDetalleCaja(d) {
   if (d) { ubicarDetalleCaja(d); requestAnimationFrame(() => ubicarDetalleCaja(d)); }
 }));
 document.addEventListener('scroll', () => document.querySelectorAll('.cf-det:hover,.cf-det:focus-within').forEach(ubicarDetalleCaja), true);
+
+
+// Un toque al taller por Telegram: 'Walter va llegando' (Inicio) o 'Luisa está afuera' (Operaciones). Sin recargar.
+async function avTaller(b, datos){
+  const t = b.innerHTML; b.disabled = true; b.textContent = 'Avisando…';
+  try {
+    const fd = new FormData(); for (const k in datos) fd.append(k, datos[k]);
+    const j = await (await fetch('/avisos/taller', {method: 'POST', body: fd})).json();
+    b.textContent = j.ok ? '✓ Le llegó a ' + j.enviados.join(' y ') : (j.error || 'No se pudo avisar');
+  } catch (e) { b.textContent = 'No se pudo avisar'; }
+  setTimeout(() => { b.innerHTML = t; b.disabled = false; }, 4000);
+}

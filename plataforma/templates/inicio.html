@@ -18,7 +18,7 @@
 {% if rol=='admin' and c.desp_debe and c.toca_pagar_desp %}{% set _ = pend.append(('/despachadores', ('Quedó sin pagar del viernes: ' if c.desp_atrasado else 'Hoy es viernes: pagar a ') ~ c.desp_n ~ ' despachador' ~ ('es' if c.desp_n!=1) ~ ' · ' ~ (c.desp_debe|usd), 'pagar', 'rojo' if c.desp_atrasado else 'nar')) %}{% endif %}
 {% if rol=='admin' and c.efectivo_n %}{% set _ = pend.append(('/cashflow#efectivo', 'Cobrado en efectivo y sin pasar al Cash flow · ' ~ (c.efectivo_total|usd) ~ ' en ' ~ c.efectivo_n ~ ' entrega' ~ ('s' if c.efectivo_n!=1), 'registrar', 'nar')) %}{% endif %}
 {% if rol=='admin' and c.quincena_n %}{% set _ = pend.append(('/equipo', ('Hoy es quincena: pagar a ' if c.es_quincena else 'Quedó sin pagar la quincena de ') ~ (c.quincena_falta|join(', ')), 'pagar', 'nar' if c.es_quincena else 'rojo')) %}{% endif %}
-{% if c.llegan_hoy %}{% if rol=='admin' %}{% if c.llegan_hoy_de %}{% set _ = pend.append(('/produccion', 'Hoy llega producción · ' ~ c['llegan_hoy_de'], 'ver', '')) %}{% endif %}{% if c.llegan_prov_de %}{% set _ = pend.append(('/produccion?tipo=proveedor', 'Hoy llega pedido de proveedor · ' ~ c['llegan_prov_de'], 'ver', '')) %}{% endif %}
+{% if c.llegan_hoy %}{% if rol=='admin' %}{% if c.llegan_hoy_de %}{% set _ = pend.append((('__llega__' if tg_on else '') ~ '/produccion', 'Hoy llega producción · ' ~ c['llegan_hoy_de'], 'ver', '')) %}{% endif %}{% if c.llegan_prov_de %}{% set _ = pend.append((('__llega__' if tg_on else '') ~ '/produccion?tipo=proveedor', 'Hoy llega pedido de proveedor · ' ~ c['llegan_prov_de'], 'ver', '')) %}{% endif %}
 {% else %}{% set _ = pend.append(('__aviso__0', 'Hoy llegan ' ~ c['llegan_hoy_qué'], '', '')) %}{% endif %}{% endif %}
 {% if c.atrasados %}{% set _ = pend.append(('/produccion', c.atrasados|length ~ ' pedido' ~ ('s' if c.atrasados|length!=1) ~ ' que ya debió llegar: ' ~ (c.atrasados|map(attribute='nombre')|join(', '))|truncate(60), 'ver', 'rojo')) %}{% endif %}
 {% for x in c.mis_pend %}{% set _ = pend.append(('__pend__' ~ x.id, ('Pendiente de ' ~ (x.fecha|dia) ~ ': ' if x.fecha < hoy_iso else 'Pendiente: ') ~ x.texto, '', 'rojo' if x.fecha < hoy_iso else 'nar')) %}{% endfor %}{% for x in c.dil_aprobar %}{% set _ = pend.append(('/despachadores/' ~ x.did, x.despachador ~ ' anotó una diligencia: ' ~ x.motivo ~ ' (' ~ ('$%.2f'|format(x.monto)) ~ ')', 'aprobar', 'nar')) %}{% endfor %}{% for x in c.reclamos_desp %}{% set _ = pend.append(('/despachadores/' ~ x.did, x.despachador ~ ' dice que del pago del ' ~ (x.fecha|dia) ~ ' (' ~ ('$%.2f'|format(x.monto - (x.adelanto_usado or 0))) ~ ')' ~ (' le llegaron $%.2f'|format(x.reclamo_monto) if x.reclamo_monto is not none else ' le falta una parte') ~ (' · “' ~ x.reclamo_nota ~ '”' if x.reclamo_nota else ''), 'ver', 'rojo')) %}{% endfor %}
@@ -38,6 +38,7 @@
 {% elif href.startswith('__pend__') %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><a href="/calendario" style="color:inherit;text-decoration:none;flex:1">{{ txt }}</a><form method="post" action="/pendientes/{{ href[8:] }}/hecho" style="margin-left:auto"><input type="hidden" name="volver" value="/inicio"><button class="btn chico">✓ Hecho</button></form></div>
 {% elif href.startswith('__mascota__') %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><span style="flex:1">{{ txt }}</span>{% if accion.wa %}<a class="btn sec chico" style="margin-left:auto" href="{{ accion.wa }}" data-msj="{{ accion.msj }}" target="_blank" rel="noreferrer" onclick="try{navigator.clipboard.writeText(this.dataset.msj)}catch(e){}">Escribirle ↗</a>{% endif %}<a class="btn chico" style="margin-left:6px" href="/clientes/{{ accion.id }}#perros">Subir info</a><form method="post" action="/clientes/{{ accion.id }}/sin-mascota" style="margin-left:6px"><button class="btn sec chico">Cliente no quiso</button></form></div>
 {% elif href.startswith('__sindir__') %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><a href="/clientes/{{ accion.id }}" style="color:inherit;text-decoration:none;flex:1">{{ txt }}</a><details class="cobro" style="margin-left:auto"><summary class="btn chico">Escribirla</summary><form method="post" action="/clientes/{{ accion.id }}/direccion" class="cobro-f" style="min-width:280px"><input type="hidden" name="id" value="{{ accion.did }}"><input type="hidden" name="etiqueta" value="{{ accion.etiqueta or '' }}"><input type="hidden" name="maps" value="{{ accion.maps }}"><input type="hidden" name="ciudad" value="{{ accion.ciudad or '' }}"><input type="hidden" name="volver" value="/inicio"><label style="margin-top:0">Dirección escrita</label><input name="direccion" required placeholder="Res., edificio, apto, referencia"><p style="margin:8px 0 0"><button class="btn chico">Guardar</button></p></form></details></div>
+{% elif href.startswith('__llega__') %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><a href="{{ href[9:] }}" style="color:inherit;text-decoration:none;flex:1">{{ txt }}</a>{% for q in c.llegan_quienes if q in txt %}<button type="button" class="btn sec chico" style="margin-left:6px;white-space:nowrap" onclick="avTaller(this,{llega:{{ q|tojson|forceescape }}})">🚚 {{ q.split()[0] }} va llegando</button>{% endfor %}</div>
 {% elif href.startswith('__guia__') %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><a href="/ordenes?estado=todas&abrir={{ accion.id }}" style="color:inherit;text-decoration:none;flex:1">{{ txt }}</a>{% if accion.telefono %}<a class="btn sec chico" style="margin-left:auto" href="{{ wa_texto(accion.telefono, accion.msj) }}" target="_blank" rel="noreferrer">WhatsApp ↗</a>{% endif %}<button type="button" class="btn chico" style="margin-left:6px" onclick="guiaMandada(this, {{ accion.id }})">Ya se la mandé</button></div>
 {% elif href.startswith('__agencia__') %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><a href="/ordenes?estado=todas&abrir={{ accion.id }}" style="color:inherit;text-decoration:none;flex:1">{{ txt }}</a>{% if accion.wa %}<a class="btn chico" style="margin-left:auto" href="{{ accion.wa }}" data-msj="{{ accion.msj }}" target="_blank" rel="noreferrer" onclick="try{navigator.clipboard.writeText(this.dataset.msj)}catch(e){}">Escribirle ↗</a>{% endif %}{% if accion.ubicacion %}<details class="cobro" style="margin-left:6px"><summary class="btn sec chico">Subir</summary><form method="post" action="/ordenes/{{ accion.id }}/ubicacion" class="cobro-f" style="min-width:260px"><label style="margin-top:0">Link de Google Maps</label><input name="maps" placeholder="https://maps.app.goo.gl/…" inputmode="url" required><p style="margin:8px 0 0"><button class="btn chico">Guardar</button></p></form></details>{% endif %}</div>
 {% elif href=='__aviso__0' %}<div class="ahora-ln {{ tono }}"><span class="ahora-dot"></span><span>{{ txt }}</span></div>
@@ -53,29 +54,25 @@
 {% if not pend and not vencen %}<span class="mini">✓ Nada pendiente ahora mismo.</span>{% endif %}</div>
 
 {% if avisar %}<div class="tarjeta av-caja" id="avisar">
- <h3>📣 Mandar un aviso</h3>
- {% if avisar.gente %}
- <div class="av-rap">
-  <button type="button" class="av-chip" onclick="avPon(' está afuera',true)">📦 … está afuera</button>
-  <button type="button" class="av-chip" onclick="avPon('🚚 Walter va llegando')">🚚 Walter va llegando</button>
-  {% for m in avisar.montar %}<button type="button" class="av-chip" onclick="avPon({{ ('🧰 Montar a ' ~ m.quien ~ ': ' ~ m.cosas)|tojson|forceescape }})">🧰 Montar a {{ m.quien }}</button>{% endfor %}
- </div>
- <form class="av-f" onsubmit="return avEnviar(this)">
+ <h3>📣 Avisar al taller</h3>
+ <details class="av-af"><summary class="av-chip av-ya">📦 Cliente afuera</summary>
+  <div class="av-lista">{% for x in avisar.afuera %}<button type="button" class="av-cli" onclick="avTaller(this,{item:'{{ x.item }}'})"><b>{{ x.quien }}</b><span class="mini">{{ x.que_lleva }}</span></button>
+  {% else %}<span class="mini">Hoy no hay pick-ups.</span>{% endfor %}</div></details>
+ {% if avisar.gente %}<details class="av-otro"><summary class="av-chip">✏️ Otro aviso</summary>
+ <form class="av-f" onsubmit="avEnviar(this);return false">
   <input name="texto" id="av-texto" placeholder="Escribe el aviso…" maxlength="500" autocomplete="off" required>
   <div class="av-para">{% set hay_taller = avisar.gente|selectattr('rol','equalto','taller')|list %}{% for g in avisar.gente %}<label class="av-p"><input type="checkbox" name="para" value="{{ g.id }}" {{ 'checked' if g.rol=='taller' or not hay_taller }}><span>{{ g.nombre.split()[0] }}</span></label>{% endfor %}
    <button class="btn chico">Enviar</button><span class="av-res mini" id="av-res"></span></div>
- </form>
- {% else %}<p class="mini">Nadie se ha conectado todavía. <a href="/equipo">Mándales su link desde Equipo →</a></p>{% endif %}
+ </form></details>{% endif %}
 </div>
 <script>
-function avPon(t,alInicio){const i=document.getElementById('av-texto');i.value=t;i.focus();const p=alInicio?0:t.length;i.setSelectionRange(p,p);document.getElementById('av-res').textContent='';}
 async function avEnviar(f){const b=f.querySelector('button'),r=document.getElementById('av-res');
- if(!f.querySelector('[name=para]:checked')){r.textContent='Elige a quién.';return false;}
+ if(!f.querySelector('[name=para]:checked')){r.textContent='Elige a quién.';return;}
  b.disabled=true;r.textContent='Enviando…';
  try{const j=await (await fetch('/avisos/enviar',{method:'POST',body:new FormData(f)})).json();
   r.textContent=j.ok?('Le llegó a '+j.enviados.join(' y ')+' ✓'+(j.fallaron.length?' · a '+j.fallaron.join(' y ')+' no':'')):(j.error||'No se pudo mandar. Revisa que Telegram esté conectado.');
   if(j.ok)f.texto.value='';}catch(e){r.textContent='No se pudo mandar.';}
- b.disabled=false;return false;}
+ b.disabled=false;}
 </script>{% endif %}
 {# ---------- 2 · HOY #}
 {% set COL = {'pickup':'#28563E','delivery':'#4A79A8','delivery_fuera':'#7FB3B0','nacional':'#E1782E','distribuidor':'#8E7CC3','otro':'#ABBABA'} %}
