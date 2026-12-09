@@ -21,6 +21,12 @@
  <div class="mini" style="margin-top:6px">Cristina la revisa y, cuando la aprueba, se suma a lo que te deben.</div></details>{% endif %}{% if r.n_dil_aprobar %}<p class="mini" style="margin:-6px 0 14px">{{ r.n_dil_aprobar }} diligencia{{ 's' if r.n_dil_aprobar != 1 }} esperando que Cristina la{{ 's' if r.n_dil_aprobar != 1 }} apruebe.</p>{% endif %}
 
 <h2 class="dia-t hoy"><span class="dia-p">Hoy</span>{{ hoy_iso|dia }}</h2>
+{% if montar %}<div class="tarjeta mt-nota-t"><h3>📝 Nota para el taller</h3>
+ <p class="mini">¿Quieres que te monten los pedidos en un orden o de una forma especial? Escríbelo aquí y al taller le llega al momento.</p>
+ <form method="post" action="/mis-entregas/nota-taller" class="mt-nota"><input type="hidden" name="quien" value="{{ quien }}">
+ <textarea name="texto" rows="2" maxlength="200" placeholder="Ej: primero el porche, después los comedores">{{ nota_taller }}</textarea>
+ <button class="btn {{ 'sec' if nota_taller }} chico">{{ 'Cambiar' if nota_taller else 'Mandar al taller' }}</button></form>
+ {% if nota_taller %}<div class="mini mt-ok">✓ Ya le llegó al taller</div>{% endif %}</div>{% endif %}
 
 {% macro montar_b(x) %}{% set e = montar.get(x) %}{% if e == 'falta' %}<form method="post" action="/mis-entregas/montar" style="display:inline"><input type="hidden" name="quien" value="{{ quien }}"><input type="hidden" name="item" value="{{ x }}"><button class="btn chico">Montar</button></form>{% elif e == 'pendiente' %}<form method="post" action="/mis-entregas/montar" style="display:inline"><input type="hidden" name="quien" value="{{ quien }}"><input type="hidden" name="item" value="{{ x }}"><input type="hidden" name="quitar" value="1"><button class="btn sec chico" title="Ya se lo pediste al taller: tocar para quitárselo">Deshacer</button></form>{% elif e == 'listo' %}<span class="pago pagada">✓ Montado</span>{% endif %}{% endmacro %}
 {% macro tarjeta_viaje(v, es_manana=False) %}<div class="tarjeta viaje-ag" style="margin-bottom:12px">

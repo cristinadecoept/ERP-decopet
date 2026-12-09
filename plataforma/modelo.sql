@@ -288,6 +288,12 @@ CREATE TABLE IF NOT EXISTS cargas_taller (
   pedido_en TEXT DEFAULT (datetime('now','localtime')), pedido_por INTEGER,
   listo_en TEXT, listo_por INTEGER);
 
+-- Nota del despachador al taller para lo que le montan hoy ('primero el porche, después los comedores'). Una por día.
+CREATE TABLE IF NOT EXISTS montar_notas (
+  id INTEGER PRIMARY KEY, despachador TEXT NOT NULL, fecha TEXT NOT NULL, texto TEXT NOT NULL,
+  usuario_id INTEGER, creado_en TEXT DEFAULT (datetime('now','localtime')),
+  UNIQUE(despachador, fecha));
+
 -- Días que Isaías o Manawa no vinieron: se le descuenta el día de la quincena.
 CREATE TABLE IF NOT EXISTS faltas (
   id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, fecha TEXT NOT NULL, nota TEXT,

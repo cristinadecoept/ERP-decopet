@@ -5464,8 +5464,8 @@ LINK_TALLER = "https://decopet-erp.win/taller"
 
 
 def aviso_montar(con, quien):
-    """'Ingrid acaba de pedir nuevas cosas…'. Si toca Montar en varios pedidos seguidos, les llega uno solo."""
-    texto = f"🧰 {quien} acaba de pedir nuevas cosas para llevarse.\nMíralas aquí 👉 {LINK_TALLER}"
+    """'Ingrid está por salir y necesita que le suban sus pedidos'. Si toca Montar en varios pedidos seguidos, les llega uno solo."""
+    texto = f"🛵 {quien} está por salir y necesita que le suban sus pedidos.\nLean el sistema 👉 {LINK_TALLER}"
     if con.execute("SELECT 1 FROM avisos_enviados WHERE texto=? AND creado_en >= datetime('now','localtime','-3 minutes')", (texto,)).fetchone(): return
     tg_al_taller(con, texto)
 
@@ -7780,7 +7780,7 @@ def mis_entregas(request: Request, con=Depends(db)):
     de_manana = [x for x in items if x not in de_hoy] + [clave_ruta(f) for f in ruta_manana] + [clave_paquete(o) for v in viajes_manana for o in v["paquetes"]]
     nuevos, n_nuevos = pedidos_nuevos(con, nombre, de_hoy, guardar=not viendo, sin_avisar=de_manana)
     horas = horas_avisadas(con, [(clave_ruta(f), hoy.isoformat()) for f in ruta]); horas_m = horas_avisadas(con, [(clave_ruta(f), manana) for f in ruta_manana])
-    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), quien=nombre, horas=horas, horas_m=horas_m, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
+    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), nota_taller=notas_montar_de_hoy(con).get(nombre, ""), quien=nombre, horas=horas, horas_m=horas_m, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
                   ruta_cobrar=sum(f["cobrar"] + sum(t["saldo"] for t in f.get("tambien_cobrar") or []) for f in ruta),
                   hist=hist_todo, pagos=pagos, hoy_iso=hoy.isoformat(), manana_iso=manana, viajes_pend=viajes_pend, tarifas_dil=tarifas_diligencia(con),
                   ganado_mes=round(sum(h["pago"] for h in hist if h["estado"] == "entregada" and (h["fecha"] or "")[:7] == mes), 2),
@@ -9114,7 +9114,7 @@ def taller_hoy(request: Request, con=Depends(db)):
     yo = quien_es(request) or {}
     es_cristina = yo.get("rol") == "admin"   # mirando como el taller: solo ella puede quitar un 'Montar'
     saludo = (yo.get("nombre") or "").split()[0] if yo.get("rol") == "taller" and yo.get("nombre") else "equipo"   # 'Hola, Isaías' (Cristina, 9 dic)
-    return render(request, "taller.html", seccion="taller", saludo=saludo, pickups=pickups, cargas=cargas, es_cristina=es_cristina, llegadas=llegadas, armables=armables, armados_hoy=armados_hoy, notas=notas, hoy_iso=hoy, fecha_larga=fecha_larga())
+    return render(request, "taller.html", seccion="taller", saludo=saludo, pickups=pickups, cargas=cargas, notas_montar=notas_montar_de_hoy(con), es_cristina=es_cristina, llegadas=llegadas, armables=armables, armados_hoy=armados_hoy, notas=notas, hoy_iso=hoy, fecha_larga=fecha_larga())
 
 
 def cargas_por_montar(con):
@@ -9170,6 +9170,30 @@ def mis_entregas_montar(request: Request, item: str = Form(""), quitar: str = Fo
         con.execute(f"DELETE FROM cargas_taller WHERE {col}=? AND listo_en IS NULL", (int(id_),))
     con.commit()
     return RedirectResponse("/mis-entregas", status_code=303)
+
+
+@app.post("/mis-entregas/nota-taller")
+def mis_entregas_nota_taller(request: Request, texto: str = Form(""), quien: str = Form(""), con=Depends(db)):
+    """El despachador le dice al taller cómo quiere lo que le montan hoy. Sale en 'Montar a…' y les suena por Telegram."""
+    u = quien_es(request); nombre = (u or {}).get("despachador")
+    if not u or u["rol"] == "admin":
+        nombre = (quien or request.cookies.get("ver_desp") or "").strip()
+        if nombre not in DESPACHADORES: nombre = ""
+    if rol_de(request) not in ("despachador", "admin") or not nombre: return RedirectResponse("/mis-entregas", status_code=303)
+    hoy = datetime.date.today().isoformat(); texto = " ".join(texto.split())[:200]
+    antes = (con.execute("SELECT texto FROM montar_notas WHERE despachador=? AND fecha=?", (nombre, hoy)).fetchone() or [""])[0]
+    if not texto: con.execute("DELETE FROM montar_notas WHERE despachador=? AND fecha=?", (nombre, hoy))
+    elif texto != antes:
+        con.execute("""INSERT INTO montar_notas (despachador, fecha, texto, usuario_id) VALUES (?,?,?,?)
+                       ON CONFLICT(despachador, fecha) DO UPDATE SET texto=excluded.texto, usuario_id=excluded.usuario_id""", (nombre, hoy, texto, uid_de(request)))
+        tg_al_taller(con, f"📝 {nombre} les dejó una nota sobre los pedidos que tienen que subirle.\nLean el sistema 👉 {LINK_TALLER}")   # el detalle, solo en el ERP
+    con.commit()
+    return RedirectResponse("/mis-entregas", status_code=303)
+
+
+def notas_montar_de_hoy(con):
+    hoy = datetime.date.today().isoformat()
+    return {r["despachador"]: r["texto"] for r in con.execute("SELECT despachador, texto FROM montar_notas WHERE fecha=?", (hoy,))}
 
 
 def montar_uno(uid, con, tipo, id):

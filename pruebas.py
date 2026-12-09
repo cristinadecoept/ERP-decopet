@@ -1650,13 +1650,22 @@ def _():
             con.commit()
             sesion_de(c, "despachador"); c.post("/mis-entregas/montar", data={"item": f"orden:{oid}"})
             msj = [d for m, d in llamadas if m == "sendMessage"]
-            assert msj == [{"chat_id": "777", "text": f"🧰 {yo} acaba de pedir nuevas cosas para llevarse.\nMíralas aquí 👉 https://decopet-erp.win/taller"}], msj
+            assert msj == [{"chat_id": "777", "text": f"🛵 {yo} está por salir y necesita que le suban sus pedidos.\nLean el sistema 👉 https://decopet-erp.win/taller"}], msj
             oid2 = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida)
                                   VALUES ('#A3',?,'pendiente','pagada',90,0,'delivery',?,?)""", (cid, yo, hoy)).lastrowid
             con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Porche Aviso',1,90,90)", (oid2, pid)); con.commit()
             c.post("/mis-entregas/montar", data={"item": f"orden:{oid}"}); c.post("/mis-entregas/montar", data={"item": f"orden:{oid2}"})
             assert len([1 for m, _ in llamadas if m == "sendMessage"]) == 1, "varios Montar seguidos: un solo aviso"
             assert con.execute("SELECT COUNT(*) FROM cargas_taller").fetchone()[0] == 2, "y en su pantalla salen los dos"
+            assert 'action="/mis-entregas/nota-taller"' in c.get("/mis-entregas").text, "el despachador tiene dónde escribirle al taller"
+            c.post("/mis-entregas/nota-taller", data={"texto": "  primero el porche,   después los comedores "})
+            assert llamadas[-1] == ("sendMessage", {"chat_id": "777", "text": f"📝 {yo} les dejó una nota sobre los pedidos que tienen que subirle.\nLean el sistema 👉 https://decopet-erp.win/taller"}), llamadas[-1]
+            n = len(llamadas); c.post("/mis-entregas/nota-taller", data={"texto": "primero el porche, después los comedores"})
+            assert len(llamadas) == n, "la misma nota otra vez no vuelve a sonar"
+            assert '>primero el porche, después los comedores</textarea>' in c.get("/mis-entregas").text
+            sesion_de(c, "taller"); t = c.get("/taller").text
+            assert f"📝 {yo} dice: primero el porche, después los comedores" in t, "sale en 'Montar a…' del taller"
+            sesion_de(c, "despachador")
             con.execute("""INSERT INTO produccion (cantidad,recibido,fecha_pedido,fecha_esperada,responsable,estado,pieza,tipo_pedido)
                            VALUES (12,0,?,?,'Walter','en_proceso','Rampa Nueva','produccion')""", (hoy, hoy)); con.commit()
             sesion_de(c, "admin")
