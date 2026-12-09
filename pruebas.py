@@ -1866,6 +1866,25 @@ def _():
         assert filas["Delivery"]["forma"] == "Pago Móvil VES" and filas["Delivery"]["linea"] == 21, filas["Delivery"]
         con.close()
 
+@prueba("Registro de ventas: si ese día pagó de dos formas (saldo a favor + Pago Móvil), salen las dos; el efectivo contra entrega entra el día que se cobra")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono) VALUES (56,'Stella Mixto','Stella','04141112238')")
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,delivery,total,tipo_entrega,creado_en)
+                             VALUES ('#82',56,'pendiente','contra_entrega',60,5,75,'delivery','2026-12-09 10:23:56')""").lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total) VALUES (?,'Pack 3 Repuestos Mediano',1,60,60)", (oid,))
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,costo,total,extra_en) VALUES (?,'Delivery prepagado',2,5,0,10,'2026-12-09')", (oid,))
+        for forma, monto in (("Saldo a favor", 12), ("Pago Móvil VES", 3)):
+            con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (?,?,?,?,'USD','2026-12-09 10:23','confirmado')", (oid, forma, monto, monto))
+        con.commit()
+        filas = A._entradas_de(con, oid)
+        assert [(f["producto"], f["linea"], f["forma"]) for f in filas] == [("Pack 3 Repuestos Mediano", 15, "Saldo a favor + Pago Móvil VES")], filas
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (?,'Efectivo USD',60,60,'USD','2026-12-10 15:00','confirmado')", (oid,)); con.commit()
+        filas = A._entradas_de(con, oid)
+        assert sum(f["linea"] for f in filas) == 75 and filas[-1]["fecha"] == "2026-12-10" and filas[-1]["forma"] == "Efectivo USD", filas
+        con.close()
+
 @prueba("Registro de ventas: en un pedido con Cashea y delivery agregado aparte, el delivery sale con su monto exacto ($5, no $5.76) y el recargo queda en el producto")
 def _():
     with erp_de_prueba() as c:

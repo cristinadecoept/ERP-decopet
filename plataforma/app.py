@@ -207,7 +207,7 @@ def _entradas_de(con, oid):
     falta = round(max(base - pag1, 0), 2)
     sobra = round(max(pag1 - base, 0), 2)
     formas1 = list(dict.fromkeys(p["forma"] for p in por_dia[d1] if p["forma"]))
-    forma1 = formas1[0] if formas1 else (o["forma_pago_prevista"] or None)
+    forma1 = " + ".join(formas1) if formas1 else (o["forma_pago_prevista"] or None)   # pagó de dos formas ese día: salen las dos (Cristina, 9 dic: #9481)
     del_pagado = round(deliv - falta, 2)
     for f in filas_p: f.update(fecha=d1, forma=forma1)
     if del_pagado < 0 and filas_p:                                                       # pagó menos que los productos: se muestra lo que entró
@@ -220,7 +220,9 @@ def _entradas_de(con, oid):
         out += filas_p
         if del_pagado > 0.009:
             if len(formas1) <= 1: filas_p[-1]["linea"] = round(filas_p[-1]["linea"] + del_pagado, 2)   # misma forma: dentro del producto
-            else: out.append(dict(filas_p[-1], producto="Delivery", precio=del_pagado, cantidad=0, linea=del_pagado, forma=formas1[-1],
+            else:
+                for f in filas_p: f["forma"] = " + ".join(formas1[:-1])                 # el delivery va aparte, con la última forma
+                out.append(dict(filas_p[-1], producto="Delivery", precio=del_pagado, cantidad=0, linea=del_pagado, forma=formas1[-1],
                                   color=None, malla=0, personalizacion=None, lid=filas_p[-1]["lid"] + 0.5))
     elif base > 0.009 and pag1 - sobra > 0.009:
         out.append(dict(comun, producto="Delivery", precio=pag1 - sobra, cantidad=0, linea=round(pag1 - sobra, 2), forma=forma1,
@@ -229,7 +231,7 @@ def _entradas_de(con, oid):
     pend = [[l, l["total"] or 0] for l in sorted(despues, key=lambda l: (l["extra_en"], l["id"]))]
     for dia in dias:
         monto = sobra if dia == d1 else round(sum(p["monto_usd"] or 0 for p in por_dia[dia]), 2)
-        forma = (por_dia[dia][-1]["forma"] or None)
+        forma = " + ".join(dict.fromkeys(p["forma"] for p in por_dia[dia] if p["forma"])) or None
         pid = por_dia[dia][-1]["id"]
         if falta > 0.009 and monto > 0.009 and dia != d1:
             a_ = round(min(monto, falta), 2)
