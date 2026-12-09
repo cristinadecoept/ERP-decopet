@@ -5463,11 +5463,32 @@ def tg_al_taller(con, texto, esperar=False, uid=None):
 LINK_TALLER = "https://decopet-erp.win/taller"
 
 
-def aviso_montar(con, quien):
-    """'Ingrid está por salir y necesita que le suban sus pedidos'. Si toca Montar en varios pedidos seguidos, les llega uno solo."""
-    texto = f"🛵 {quien} está por salir y necesita que le suban sus pedidos.\nLean el sistema 👉 {LINK_TALLER}"
-    if con.execute("SELECT 1 FROM avisos_enviados WHERE texto=? AND creado_en >= datetime('now','localtime','-3 minutes')", (texto,)).fetchone(): return
-    tg_al_taller(con, texto)
+ESPERA_AVISO = 90   # segundos: si en ese rato el despachador toca Montar y además deja nota, al taller le llega un solo mensaje
+_avisos_pend, _avisos_lock = {}, threading.Lock()
+
+
+def aviso_despachador(con, quien, que):
+    """Montar ('montar') o nota ('nota') de un despachador: se junta lo que pase en ESPERA_AVISO y sale un aviso solo."""
+    if que == "montar" and con.execute("SELECT 1 FROM avisos_enviados WHERE texto LIKE ? AND creado_en >= datetime('now','localtime','-3 minutes')",
+                                       (f"🛵 {quien} va saliendo%",)).fetchone(): return   # ya les sonó hace nada
+    with _avisos_lock:
+        nuevo = quien not in _avisos_pend
+        _avisos_pend.setdefault(quien, set()).add(que)
+    if nuevo and os.environ.get("DECOPET_PRUEBAS") != "1":   # en las pruebas se manda a mano con avisos_despachador_mandar()
+        threading.Timer(ESPERA_AVISO, avisos_despachador_mandar, args=(quien,)).start()
+
+
+def avisos_despachador_mandar(quien=None):
+    with _avisos_lock:
+        pend = {q: _avisos_pend.pop(q) for q in list(_avisos_pend) if quien in (None, q)}
+    if not pend: return
+    con = sqlite3.connect(DB); con.row_factory = sqlite3.Row
+    try:
+        for q, que in pend.items():
+            t = (f"🛵 {q} va saliendo: súbanle sus pedidos." + (" Les dejó una nota." if "nota" in que else "")) if "montar" in que else f"📝 {q} les dejó una nota."
+            tg_al_taller(con, f"{t}\nLean el sistema 👉 {LINK_TALLER}", esperar=True)
+        con.commit()
+    finally: con.close()
 
 
 def texto_afuera(con, item):
@@ -9186,7 +9207,7 @@ def mis_entregas_nota_taller(request: Request, texto: str = Form(""), quien: str
     elif texto != antes:
         con.execute("""INSERT INTO montar_notas (despachador, fecha, texto, usuario_id) VALUES (?,?,?,?)
                        ON CONFLICT(despachador, fecha) DO UPDATE SET texto=excluded.texto, usuario_id=excluded.usuario_id""", (nombre, hoy, texto, uid_de(request)))
-        tg_al_taller(con, f"📝 {nombre} les dejó una nota sobre los pedidos que tienen que subirle.\nLean el sistema 👉 {LINK_TALLER}")   # el detalle, solo en el ERP
+        aviso_despachador(con, nombre, "nota")   # el detalle, solo en el ERP
     con.commit()
     return RedirectResponse("/mis-entregas", status_code=303)
 
@@ -9204,7 +9225,7 @@ def montar_uno(uid, con, tipo, id):
             if con.execute(f"SELECT 1 FROM cargas_taller WHERE {col}=?", (id,)).fetchone(): return   # ya se le había mandado
             con.execute(f"INSERT INTO cargas_taller (despachador, cosas, agencia, notas, pedido_por, {col}) VALUES (?,?,?,?,?,?)",
                         (g["quien_lleva"], g["cosas"] or None, g["agencia"] or None, "\n".join(g["notas"]) or None, uid, id))
-            aviso_montar(con, g["quien_lleva"])   # le suena al taller apenas el despachador lo pide
+            aviso_despachador(con, g["quien_lleva"], "montar")   # le suena al taller (junto con la nota, si la deja enseguida)
 
 
 @app.post("/taller/carga/{cid}/deshacer")

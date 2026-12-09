@@ -1648,20 +1648,23 @@ def _():
                                 VALUES ('#A2',?,'pendiente','pagada',90,0,'pickup',?)""", (cid, hoy)).lastrowid
             con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Porche Aviso',1,90,90)", (pk, pid))
             con.commit()
-            sesion_de(c, "despachador"); c.post("/mis-entregas/montar", data={"item": f"orden:{oid}"})
-            msj = [d for m, d in llamadas if m == "sendMessage"]
-            assert msj == [{"chat_id": "777", "text": f"🛵 {yo} está por salir y necesita que le suban sus pedidos.\nLean el sistema 👉 https://decopet-erp.win/taller"}], msj
             oid2 = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,fecha_prometida)
                                   VALUES ('#A3',?,'pendiente','pagada',90,0,'delivery',?,?)""", (cid, yo, hoy)).lastrowid
             con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,'Porche Aviso',1,90,90)", (oid2, pid)); con.commit()
+            enviados = lambda: [d for m, d in llamadas if m == "sendMessage"]
+            sesion_de(c, "despachador")
             c.post("/mis-entregas/montar", data={"item": f"orden:{oid}"}); c.post("/mis-entregas/montar", data={"item": f"orden:{oid2}"})
-            assert len([1 for m, _ in llamadas if m == "sendMessage"]) == 1, "varios Montar seguidos: un solo aviso"
-            assert con.execute("SELECT COUNT(*) FROM cargas_taller").fetchone()[0] == 2, "y en su pantalla salen los dos"
+            assert con.execute("SELECT COUNT(*) FROM cargas_taller").fetchone()[0] == 2, "en su pantalla salen los dos"
             assert 'action="/mis-entregas/nota-taller"' in c.get("/mis-entregas").text, "el despachador tiene dónde escribirle al taller"
             c.post("/mis-entregas/nota-taller", data={"texto": "  primero el porche,   después los comedores "})
-            assert llamadas[-1] == ("sendMessage", {"chat_id": "777", "text": f"📝 {yo} les dejó una nota sobre los pedidos que tienen que subirle.\nLean el sistema 👉 https://decopet-erp.win/taller"}), llamadas[-1]
-            n = len(llamadas); c.post("/mis-entregas/nota-taller", data={"texto": "primero el porche, después los comedores"})
-            assert len(llamadas) == n, "la misma nota otra vez no vuelve a sonar"
+            assert enviados() == [], "espera un momento por si hace algo más"
+            A.avisos_despachador_mandar()
+            assert enviados() == [{"chat_id": "777", "text": f"🛵 {yo} va saliendo: súbanle sus pedidos. Les dejó una nota.\nLean el sistema 👉 https://decopet-erp.win/taller"}], "Montar (dos) + nota: un solo aviso"
+            c.post("/mis-entregas/nota-taller", data={"texto": "primero el porche, después los comedores"}); A.avisos_despachador_mandar()
+            assert len(enviados()) == 1, "la misma nota otra vez no vuelve a sonar"
+            c.post("/mis-entregas/nota-taller", data={"texto": "primero los comedores"}); A.avisos_despachador_mandar()
+            assert enviados()[-1]["text"] == f"📝 {yo} les dejó una nota.\nLean el sistema 👉 https://decopet-erp.win/taller", "nota sola, más tarde"
+            c.post("/mis-entregas/nota-taller", data={"texto": "primero el porche, después los comedores"}); A.avisos_despachador_mandar()
             assert '>primero el porche, después los comedores</textarea>' in c.get("/mis-entregas").text
             sesion_de(c, "taller"); t = c.get("/taller").text
             assert f"📝 {yo} dice: primero el porche, después los comedores" in t, "sale en 'Montar a…' del taller"
