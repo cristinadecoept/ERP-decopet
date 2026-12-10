@@ -9135,7 +9135,7 @@ def taller_hoy(request: Request, con=Depends(db)):
     yo = quien_es(request) or {}
     es_cristina = yo.get("rol") == "admin"   # mirando como el taller: solo ella puede quitar un 'Montar'
     saludo = (yo.get("nombre") or "").split()[0] if yo.get("rol") == "taller" and yo.get("nombre") else "equipo"   # 'Hola, Isaías' (Cristina, 9 dic)
-    return render(request, "taller.html", seccion="taller", saludo=saludo, pickups=pickups, cargas=cargas, notas_montar=notas_montar_de_hoy(con), es_cristina=es_cristina, llegadas=llegadas, armables=armables, armados_hoy=armados_hoy, notas=notas, hoy_iso=hoy, fecha_larga=fecha_larga())
+    return render(request, "taller.html", seccion="taller", saludo=saludo, pickups=pickups, cargas=cargas, notas_montar=notas_montar_de_hoy(con), notas_sueltas=notas_sin_montar(con, cargas), es_cristina=es_cristina, llegadas=llegadas, armables=armables, armados_hoy=armados_hoy, notas=notas, hoy_iso=hoy, fecha_larga=fecha_larga())
 
 
 def cargas_por_montar(con):
@@ -9206,10 +9206,17 @@ def mis_entregas_nota_taller(request: Request, texto: str = Form(""), quien: str
     if not texto: con.execute("DELETE FROM montar_notas WHERE despachador=? AND fecha=?", (nombre, hoy))
     elif texto != antes:
         con.execute("""INSERT INTO montar_notas (despachador, fecha, texto, usuario_id) VALUES (?,?,?,?)
-                       ON CONFLICT(despachador, fecha) DO UPDATE SET texto=excluded.texto, usuario_id=excluded.usuario_id""", (nombre, hoy, texto, uid_de(request)))
+                       ON CONFLICT(despachador, fecha) DO UPDATE SET texto=excluded.texto, usuario_id=excluded.usuario_id, creado_en=datetime('now','localtime')""", (nombre, hoy, texto, uid_de(request)))
         aviso_despachador(con, nombre, "nota")   # el detalle, solo en el ERP
     con.commit()
     return RedirectResponse("/mis-entregas", status_code=303)
+
+
+def notas_sin_montar(con, cargas):
+    """La nota de quien todavía no ha tocado Montar: igual se ve (por Telegram les dice que la lean). Se va cuando ya le montaron."""
+    return {r["despachador"]: r["texto"] for r in con.execute("""SELECT despachador, texto FROM montar_notas n WHERE fecha=?
+                AND NOT EXISTS (SELECT 1 FROM cargas_taller k WHERE k.despachador=n.despachador AND k.listo_en >= n.creado_en)""",
+                (datetime.date.today().isoformat(),)) if r["despachador"] not in cargas}
 
 
 def notas_montar_de_hoy(con):

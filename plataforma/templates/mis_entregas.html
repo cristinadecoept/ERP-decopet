@@ -26,7 +26,7 @@
  <form method="post" action="/mis-entregas/nota-taller" class="mt-nota"><input type="hidden" name="quien" value="{{ quien }}">
  <textarea name="texto" rows="2" maxlength="200" placeholder="Ej: primero el porche, después los comedores">{{ nota_taller }}</textarea>
  <button class="btn {{ 'sec' if nota_taller }} chico">{{ 'Cambiar' if nota_taller else 'Mandar al taller' }}</button></form>
- {% if nota_taller %}<div class="mini mt-ok">✓ Ya le llegó al taller</div>{% endif %}</div>{% endif %}
+ {% if nota_taller %}<div class="mini mt-ok">✓ El taller ya la puede ver</div>{% endif %}</div>{% endif %}
 
 {% macro montar_b(x) %}{% set e = montar.get(x) %}{% if e == 'falta' %}<form method="post" action="/mis-entregas/montar" style="display:inline"><input type="hidden" name="quien" value="{{ quien }}"><input type="hidden" name="item" value="{{ x }}"><button class="btn chico">Montar</button></form>{% elif e == 'pendiente' %}<form method="post" action="/mis-entregas/montar" style="display:inline"><input type="hidden" name="quien" value="{{ quien }}"><input type="hidden" name="item" value="{{ x }}"><input type="hidden" name="quitar" value="1"><button class="btn sec chico" title="Ya se lo pediste al taller: tocar para quitárselo">Deshacer</button></form>{% elif e == 'listo' %}<span class="pago pagada">✓ Montado</span>{% endif %}{% endmacro %}
 {% macro tarjeta_viaje(v, es_manana=False) %}<div class="tarjeta viaje-ag" style="margin-bottom:12px">

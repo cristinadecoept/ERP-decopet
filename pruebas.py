@@ -1668,6 +1668,13 @@ def _():
             assert '>primero el porche, después los comedores</textarea>' in c.get("/mis-entregas").text
             sesion_de(c, "taller"); t = c.get("/taller").text
             assert f"📝 {yo} dice: primero el porche, después los comedores" in t, "sale en 'Montar a…' del taller"
+            assert "📝 Nota de" not in t, "no sale dos veces"
+            guardadas = [tuple(r) for r in con.execute("SELECT * FROM cargas_taller")]
+            con.execute("DELETE FROM cargas_taller"); con.commit(); t = c.get("/taller").text
+            assert f"📝 Nota de {yo}" in t and "primero el porche, después los comedores" in t, "sin haber tocado Montar, la nota igual se ve"
+            con.executemany(f"INSERT INTO cargas_taller VALUES ({','.join('?' * len(guardadas[0]))})", guardadas); con.commit()
+            c.post("/taller/montado", data={"despachador": yo})
+            assert "📝 Nota de" not in c.get("/taller").text, "ya le montaron: la nota se va"
             sesion_de(c, "despachador")
             con.execute("""INSERT INTO produccion (cantidad,recibido,fecha_pedido,fecha_esperada,responsable,estado,pieza,tipo_pedido)
                            VALUES (12,0,?,?,'Walter','en_proceso','Rampa Nueva','produccion')""", (hoy, hoy)); con.commit()
