@@ -118,7 +118,7 @@
 
 {# ---------- 2 · De dónde vinieron las ventas #}
 <h2 class="seccion-t">De dónde vinieron las ventas</h2>
-<div class="an-g2"><div class="an-col">
+<div class="an-g2 an-flujo"><div class="an-col">
  <div class="tarjeta"><h3>Por canal</h3>
  {% if am.canales %}<table data-cols="Canal:40|Órdenes:20|Ventas:25|%:15" class="lineas"><tr><th>Canal</th><th class="num">Órdenes</th><th class="num">Ventas</th><th class="num">%</th></tr>
  {% for x in am.canales %}<tr><td>{{ CANAL.get(x.k, x.k) }}{{ barra(x.pct, 100) }}</td><td class="num">{{ x.n }}</td><td class="num"><b>{{ x.m|usd }}</b></td><td class="num mini">{{ x.pct }} %</td></tr>{% endfor %}</table>
@@ -128,6 +128,10 @@
  {% set mx = am.ciudades|map(attribute='m')|max %}{% for x in am.ciudades[:4] %}<tr><td>{{ x.k }}{{ barra(x.m, mx) }}</td><td class="num">{{ x.n }}</td><td class="num"><b>{{ x.m|usd }}</b></td></tr>{% endfor %}
  {% set resto = am.ciudades[4:] %}{% if resto %}<tr><td>Otras {{ resto|length }} ciudades{{ barra(resto|sum(attribute='m'), mx) }}</td><td class="num">{{ resto|sum(attribute='n') }}</td><td class="num"><b>{{ (resto|sum(attribute='m'))|usd }}</b></td></tr>{% endif %}</table>
  {% else %}<div class="vacio">Sin órdenes este mes.</div>{% endif %}</div>
+ <div class="tarjeta"><h3>Mensajes de cumpleaños</h3>
+ {% if cumples_r.felicitados %}<table data-cols="Felicitados:34|Compraron:33|Vendido:33" class="lineas"><tr><th class="num">Felicitados</th><th class="num">Compraron</th><th class="num">Vendido</th></tr>
+ <tr><td class="num"><b>{{ cumples_r.felicitados }}</b></td><td class="num"><b>{{ cumples_r.compraron }}</b> <span class="mini">{{ cumples_r.pct }} %</span></td><td class="num"><b>{{ cumples_r.vendido|usd }}</b></td></tr></table>
+ {% else %}<div class="vacio">Ningún cumpleaños felicitado este mes.</div>{% endif %}</div>
 </div>
 <div class="an-col">
  <div class="tarjeta"><h3>Clientes nuevos</h3>
@@ -139,12 +143,13 @@
  {% for v in am.volvieron[:6] %}<tr><td><a href="/clientes/{{ v.id }}">{{ v.nombre }}</a></td><td class="mini">{{ v.antes or '—' }}</td><td><b>{{ v.ahora|join(' · ') or '—' }}</b></td></tr>{% endfor %}</table>
  {% if am.volvieron|length > 6 %}<div class="mini" style="margin-top:8px">y {{ am.volvieron|length - 6 }} más</div>{% endif %}
  {% else %}<div class="vacio">Nadie volvió a comprar este mes.</div>{% endif %}</div>
- <div class="tarjeta"><h3>Mensajes de cumpleaños</h3>
- {% if cumples_r.felicitados %}<table data-cols="Felicitados:34|Compraron:33|Vendido:33" class="lineas"><tr><th class="num">Felicitados</th><th class="num">Compraron</th><th class="num">Vendido</th></tr>
- <tr><td class="num"><b>{{ cumples_r.felicitados }}</b></td><td class="num"><b>{{ cumples_r.compraron }}</b> <span class="mini">{{ cumples_r.pct }} %</span></td><td class="num"><b>{{ cumples_r.vendido|usd }}</b></td></tr></table>
- {% else %}<div class="vacio">Ningún cumpleaños felicitado este mes.</div>{% endif %}</div>
 </div></div>
 
+<script>/* las tarjetas van a la columna más corta, para que no quede un hueco grande (Cristina, 11 dic) */
+(()=>{const g=document.querySelector('.an-flujo'); if(!g) return; const cols=[...g.children], cards=cols.flatMap(c=>[...c.children]);
+ const acomodar=()=>{ if(getComputedStyle(g).gridTemplateColumns.split(' ').length<2){cards.forEach(t=>cols[0].append(t));return}
+  cols.forEach(c=>c.replaceChildren()); cards.forEach(t=>{const [a,b]=cols; (a.offsetHeight<=b.offsetHeight?a:b).append(t)})};
+ acomodar(); addEventListener('resize',acomodar)})();</script>
 {# ---------- 3 · Qué se vendió #}
 <h2 class="seccion-t">Qué se vendió</h2>
 <div class="an-g2">
