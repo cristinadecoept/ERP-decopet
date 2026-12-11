@@ -1884,3 +1884,15 @@ label.inv-sin{cursor:pointer;color:var(--verde-osc)}label.inv-sin input{display:
 .emb-caja{margin-top:10px;border:1.5px dashed #d9a441;background:#fdf6e3;border-radius:12px;padding:10px 14px}.emb-caja .ll-it{font-size:14.5px}
 .emb-t{font-weight:700;font-size:13.5px;color:#8a5a00;margin-bottom:6px}
 html.oscuro .emb-caja{background:#2e2610;border-color:#7a6224}html.oscuro .emb-t{color:#f0d79a}
+
+/* Inicio · Ventas: esta semana contra la pasada */
+.sem-cab{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin:22px 0 6px;padding-top:16px;border-top:1px solid var(--linea)}
+.sem-cab span{font-size:13px;color:var(--tinta-2)}.sem-cab b{font-size:22px;letter-spacing:-.02em}
+.sem-cab em{font-style:normal;font-weight:700;font-size:13px;padding:2px 8px;border-radius:999px}
+.sem-cab em.sube{background:#e3f1e8;color:#1f6b43}.sem-cab em.baja{background:#fbe6dc;color:#b45a1c}
+.sem-cab small{font-size:12px;color:var(--tinta-3)}
+.sem-graf .hg-barra{fill:var(--verde);opacity:.85}.sem-graf .hoy .hg-barra{fill:var(--verde-osc);opacity:1}
+.sem-graf .sem-vacia{fill:none;stroke:var(--linea);stroke-dasharray:3 3}
+.sem-graf .hg-valor{font-size:11px;font-weight:600;fill:var(--tinta)}.sem-graf .sem-dia{font-size:11px}
+html.oscuro .sem-cab em.sube{background:#1d3a2a;color:#8fd3ab}html.oscuro .sem-cab em.baja{background:#3d2618;color:#f0a77a}
+@media(max-width:600px){.sem-graf .hg-valor{font-size:15px}.sem-graf .sem-dia{font-size:14px}}

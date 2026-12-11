@@ -1406,6 +1406,13 @@ def inicio(request: Request, con=Depends(db)):
     dias14 = [(hoy - datetime.timedelta(days=13 - i)) for i in range(14)]
     por_dia = ventas_por_dia(con, dias14[0].isoformat(), h)
     serie = [(d, por_dia.get(d.isoformat(), (0, 0))[0], por_dia.get(d.isoformat(), (0, 0))[1]) for d in dias14]
+    # esta semana (lunes a domingo) contra los mismos días de la semana pasada
+    lunes = hoy - datetime.timedelta(days=hoy.weekday())
+    pd_sem = ventas_por_dia(con, (lunes - datetime.timedelta(days=7)).isoformat(), h)
+    semana = [(lunes + datetime.timedelta(days=i), pd_sem.get((lunes + datetime.timedelta(days=i)).isoformat(), (0, 0))[0]) for i in range(7)]
+    sem = {"dias": semana, "total": sum(m for d, m in semana if d <= hoy),
+           "antes": sum(pd_sem.get((lunes - datetime.timedelta(days=7 - i)).isoformat(), (0, 0))[0] for i in range(hoy.weekday() + 1))}
+    sem["pct"] = round((sem["total"] - sem["antes"]) / sem["antes"] * 100) if sem["antes"] else None
     # entregas de hoy por tipo
     tipos = {}
     for o in activas:
@@ -1514,7 +1521,7 @@ def inicio(request: Request, con=Depends(db)):
                        AND pr.costo - COALESCE((SELECT SUM(a.monto) FROM abonos_produccion a WHERE a.produccion_id=pr.id),0) > 0.009""").fetchone()
     c["prov_debe"] = d["monto"]; c["prov_n"] = d["n"]
     avisar = avisos_rapidos(con) if rol == "admin" and tg_config(con)["bot"] else None
-    return render(request, "inicio.html", seccion="inicio", avisar=avisar, c=c, v=v, prom=prom, disponible=disponible, fecha_larga=fecha_larga(), serie=serie, tipos=tipos, hoy_lista=hoy_lista, bajos=bajos, llega=llega, proximos=proximos, seg=seg_resumen, pagos_pend=pagos_pend, cuentas_act=cuentas_act, armados=armados, n_armados=n_armados, avisos_taller=avisos_taller, RESULTADOS=RESULTADOS, RPT=RESULTADOS_POR_TIPO, hoy_iso=datetime.date.today().isoformat(), err=request.query_params.get("err"))
+    return render(request, "inicio.html", seccion="inicio", avisar=avisar, c=c, v=v, prom=prom, disponible=disponible, fecha_larga=fecha_larga(), serie=serie, sem=sem, hoy_fecha=hoy, tipos=tipos, hoy_lista=hoy_lista, bajos=bajos, llega=llega, proximos=proximos, seg=seg_resumen, pagos_pend=pagos_pend, cuentas_act=cuentas_act, armados=armados, n_armados=n_armados, avisos_taller=avisos_taller, RESULTADOS=RESULTADOS, RPT=RESULTADOS_POR_TIPO, hoy_iso=datetime.date.today().isoformat(), err=request.query_params.get("err"))
 
 
 DIAS = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]

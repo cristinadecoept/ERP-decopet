@@ -87,19 +87,18 @@ async function avEnviar(f){const b=f.querySelector('button'),r=document.getEleme
   {% else %}<div class="mini" style="margin-top:14px">Nada programado para hoy todavía.</div>{% endif %}
  </a>
  {% if rol=='admin' %}<div class="tile hoy-hero">
-  <div class="hoy-hero-cab"><div><b>{{ v.venta|usd }}</b><span>Ventas de hoy</span></div><i>{{ v.n }} {{ 'orden' if v.n == 1 else 'órdenes' }}{% if v.extras %} + {{ v.extras }} cobro{{ 's' if v.extras!=1 }} suelto{{ 's' if v.extras!=1 }}{% endif %}{% if v.por_cobrar %} · <a href="/ordenes?vista=por_cobrar_hoy" class="hg-cobrar">{{ v.por_cobrar|usd }} por cobrar</a>{% endif %}<br><span class="hg-leyenda"></span>promedio del mes {{ prom|usd }} por día</i></div>
-  {% set mx = ([prom] + serie|map(attribute=1)|list)|max %}{% set mx = mx if mx else 1 %}{% set B = 140 %}{% set H = 108 %}
-  <svg viewBox="0 0 420 160" class="cf-svg hoy-graf" role="img" aria-label="Ventas de los últimos 14 días">
-   <line x1="0" x2="420" y1="{{ B }}" y2="{{ B }}" class="hg-base"/>
-   {% set py = (B - prom/mx*H)|round(1) %}<line x1="0" x2="420" y1="{{ py }}" y2="{{ py }}" class="hg-prom"/>
-   {% for d, tt, n in serie %}{% set x = loop.index0 * 30 %}{% set hh = (tt/mx*H)|round(1) %}{% set hoy_b = loop.last %}
-   <g class="hg-col{{ ' hoy' if hoy_b }}">
-    {% if hh >= 4 %}<path class="hg-barra" d="M{{ x + 7 }},{{ B }} V{{ B - hh + 4 }} Q{{ x + 7 }},{{ B - hh }} {{ x + 11 }},{{ B - hh }} H{{ x + 19 }} Q{{ x + 23 }},{{ B - hh }} {{ x + 23 }},{{ B - hh + 4 }} V{{ B }} Z"/>
-    {% else %}<rect class="hg-cero" x="{{ x + 7 }}" y="{{ B - 2 }}" width="16" height="2" rx="1"/>{% endif %}
-    {% if hoy_b %}<text x="{{ x + 23 }}" y="{{ B - hh - 6 }}" class="hg-valor" text-anchor="end">{{ '${:,.0f}'.format(tt) }}</text>{% endif %}
-    <rect x="{{ x }}" y="0" width="30" height="{{ B }}" class="cf-hit hg-hit" data-t="{{ d|dia }} · {{ '${:,.0f}'.format(tt) }} · {{ n }} {{ 'orden' if n == 1 else 'órdenes' }}"/>
+  <div class="hoy-hero-cab"><div><b>{{ v.venta|usd }}</b><span>Ventas de hoy</span></div><i>{{ v.n }} {{ 'orden' if v.n == 1 else 'órdenes' }}{% if v.extras %} + {{ v.extras }} cobro{{ 's' if v.extras!=1 }} suelto{{ 's' if v.extras!=1 }}{% endif %}{% if v.por_cobrar %} · <a href="/ordenes?vista=por_cobrar_hoy" class="hg-cobrar">{{ v.por_cobrar|usd }} por cobrar</a>{% endif %}<br>promedio del mes {{ prom|usd }} por día</i></div>
+  <div class="sem-cab"><span>Esta semana</span><b>{{ sem.total|usd }}</b>{% if sem.pct is not none %}<em class="{{ 'sube' if sem.pct >= 0 else 'baja' }}">{{ '▲' if sem.pct >= 0 else '▼' }} {{ sem.pct|abs }}%</em><small>vs la pasada ({{ sem.antes|usd }})</small>{% endif %}</div>
+  {% set mx = sem.dias|map(attribute=1)|max %}{% set mx = mx if mx else 1 %}{% set B = 128 %}{% set H = 100 %}
+  <svg viewBox="0 0 350 162" class="cf-svg hoy-graf sem-graf" role="img" aria-label="Ventas de esta semana">
+   {% for d, tt in sem.dias %}{% set x = loop.index0 * 50 %}{% set hh = (tt/mx*H)|round(1) %}{% set es_hoy = d == hoy_fecha %}{% set futuro = d > hoy_fecha %}
+   <g class="hg-col{{ ' hoy' if es_hoy }}{{ ' fut' if futuro }}">
+    {% if futuro %}<rect class="sem-vacia" x="{{ x + 8 }}" y="{{ B - 24 }}" width="34" height="24" rx="6"/>
+    {% elif hh >= 6 %}<rect class="hg-barra" x="{{ x + 8 }}" y="{{ B - hh }}" width="34" height="{{ hh }}" rx="6"/>
+    {% else %}<rect class="hg-cero" x="{{ x + 8 }}" y="{{ B - 3 }}" width="34" height="3" rx="1.5"/>{% endif %}
+    {% if not futuro %}<text x="{{ x + 25 }}" y="{{ B - [hh, 3]|max - 6 }}" class="hg-valor" text-anchor="middle">{{ ('${:.1f}k'.format(tt/1000)).replace('.0k','k').replace('.', ',') if tt >= 1000 else '${:,.0f}'.format(tt) }}</text>{% endif %}
    </g>
-   {% if loop.index0 % 3 == 1 or hoy_b %}<text x="{{ x + 15 }}" y="155" class="cf-ax{{ ' hg-hoy-t' if hoy_b }}" text-anchor="middle">{{ 'hoy' if hoy_b else d.strftime('%d/%m') }}</text>{% endif %}{% endfor %}
+   <text x="{{ x + 25 }}" y="150" class="cf-ax sem-dia{{ ' hg-hoy-t' if es_hoy }}" text-anchor="middle">{{ 'hoy' if es_hoy else ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'][loop.index0] }}</text>{% endfor %}
   </svg>
   
  </div>{% endif %}
