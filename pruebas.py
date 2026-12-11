@@ -5359,6 +5359,47 @@ def _():
         con.close()
 
 
+@prueba("Mi plata: el despachador ve con su contraseña lo guardado + lo que le deben; solo lo suyo y sin tocar el Cash flow")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        yo = "Ingrid"; otro = A.DESPACHADORES[0]; assert yo in A.DESPACHADORES and otro != yo
+        did = con.execute("SELECT id FROM despachadores WHERE nombre=?", (yo,)).fetchone()[0]
+        did_otro = con.execute("SELECT id FROM despachadores WHERE nombre=?", (otro,)).fetchone()[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Ana Plata','Ana','04140000777')").lastrowid
+        con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,delivery,origen_excel,tipo_entrega,despachador,despachador_pagado)
+                       VALUES ('#P1',?,'entregada','pagada',30,7,0,'delivery',?,0)""", (cid, yo)); con.commit()
+        sesion_de(c, "despachador"); con.execute("UPDATE usuarios SET despachador=? WHERE rol='despachador'", (yo,)); con.commit(); c.cookies.set("ver_desp", yo)
+        assert "Mi plata" not in c.get("/mis-entregas").text, "sin contraseña no sale"
+        sesion_de(c, "taller")
+        c.post(f"/despachadores/{did}/plata", data={"guardado": "1610", "clave": "x"})
+        assert con.execute("SELECT guardado FROM despachadores WHERE id=?", (did,)).fetchone()[0] is None, "solo Cristina la pone"
+        sesion_de(c, "admin")
+        antes = [tuple(r) for r in con.execute("SELECT * FROM movimientos")] + [tuple(r) for r in con.execute("SELECT * FROM gastos")]
+        c.post(f"/despachadores/{did}/plata", data={"guardado": "1610", "clave": "luna22"})
+        d = con.execute("SELECT guardado, clave_plata FROM despachadores WHERE id=?", (did,)).fetchone()
+        assert d["guardado"] == 1610 and d["clave_plata"] and "luna22" not in d["clave_plata"], "la contraseña no se guarda tal cual"
+        assert antes == [tuple(r) for r in con.execute("SELECT * FROM movimientos")] + [tuple(r) for r in con.execute("SELECT * FROM gastos")], "no toca el Cash flow"
+        assert "Su plata" in c.get(f"/despachadores/{did}").text and "Su plata" not in c.get(f"/despachadores/{did_otro}").text, "solo Ingrid"
+        c.post(f"/despachadores/{did_otro}/plata", data={"guardado": "50", "clave": "otra1"})
+        assert con.execute("SELECT clave_plata FROM despachadores WHERE id=?", (did_otro,)).fetchone()[0] is None, "a otro despachador no se le puede poner"
+        sesion_de(c, "despachador"); con.execute("UPDATE usuarios SET despachador=? WHERE rol='despachador'", (yo,)); con.commit(); c.cookies.set("ver_desp", yo)
+        assert "Mi plata" in c.get("/mis-entregas").text
+        assert c.post("/mis-entregas/mi-plata", data={"clave": "otra"}).json()["ok"] is False
+        r = c.post("/mis-entregas/mi-plata", data={"clave": "luna22"}).json()
+        fav = A.resumen_despachador(con, yo, datetime.date.today())
+        assert r["ok"] and r["guardado"] == 1610 and r["favor"] == fav["debe"] and r["total"] == round(1610 + r["favor"] - r["adelanto"], 2), r
+        for _ in range(6): c.post("/mis-entregas/mi-plata", data={"clave": "mal"})
+        assert "intentos" in c.post("/mis-entregas/mi-plata", data={"clave": "luna22"}).json()["error"], "no se puede adivinar probando"
+        A._plata_fallos.clear()
+        sesion_de(c, "admin"); c.post(f"/despachadores/{did}/adelanto", data={"monto": "100", "forma": A.FORMAS_PAGO[0], "fecha": datetime.date.today().isoformat()})
+        sesion_de(c, "despachador"); con.execute("UPDATE usuarios SET despachador=? WHERE rol='despachador'", (yo,)); con.commit(); c.cookies.set("ver_desp", yo)
+        fav = A.resumen_despachador(con, yo, datetime.date.today()); r = c.post("/mis-entregas/mi-plata", data={"clave": "luna22"}).json()
+        assert fav["adelanto_libre"] > 0 and r["favor"] == fav["debe"] == 0 and r["adelanto"] == fav["adelanto_libre"], (fav["debe"], fav["adelanto_libre"], r)
+        assert r["total"] == round(1610 - fav["adelanto_libre"], 2), "el adelanto de más también se descuenta de Mi plata"
+        con.close()
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

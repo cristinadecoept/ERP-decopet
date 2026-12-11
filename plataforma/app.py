@@ -847,6 +847,7 @@ COLUMNAS = (
     ("viajes_despachador", "tipo", "TEXT NOT NULL DEFAULT 'fallido'"), ("viajes_despachador", "pack_id", "INTEGER"),
     ("viajes_despachador", "prepagado_id", "INTEGER"), ("viajes_despachador", "por_aprobar", "INTEGER NOT NULL DEFAULT 0"),
     ("despachadores", "cobra_viernes", "INTEGER NOT NULL DEFAULT 1"),
+    ("despachadores", "guardado", "REAL"), ("despachadores", "clave_plata", "TEXT"),   # 'Mi plata': lo que Cristina le guarda y su contraseña (solo información, no toca el Cash flow)
     ("cuentas", "con_detalle", "INTEGER NOT NULL DEFAULT 0"),   # 1 = al pasar el mouse muestra quién debe (Cuentas Por Cobrar)   # 0 = se le paga cuando Cristina decida (la despachadora Cristina)
     ("packs", "en_ruta", "INTEGER NOT NULL DEFAULT 0"),
     ("ordenes", "despachador_pago_id", "INTEGER"), ("ordenes", "en_registro", "INTEGER DEFAULT 0"),
@@ -7808,7 +7809,8 @@ def mis_entregas(request: Request, con=Depends(db)):
     de_manana = [x for x in items if x not in de_hoy] + [clave_ruta(f) for f in ruta_manana] + [clave_paquete(o) for v in viajes_manana for o in v["paquetes"]]
     nuevos, n_nuevos = pedidos_nuevos(con, nombre, de_hoy, guardar=not viendo, sin_avisar=de_manana)
     horas = horas_avisadas(con, [(clave_ruta(f), hoy.isoformat()) for f in ruta]); horas_m = horas_avisadas(con, [(clave_ruta(f), manana) for f in ruta_manana])
-    return render(request, "mis_entregas.html", seccion="mis_entregas", montar=montar_de(con, nombre), nota_taller=notas_montar_de_hoy(con).get(nombre, ""), quien=nombre, horas=horas, horas_m=horas_m, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
+    tiene_plata = nombre in MI_PLATA and bool((con.execute("SELECT clave_plata FROM despachadores WHERE nombre=?", (nombre,)).fetchone() or [None])[0])
+    return render(request, "mis_entregas.html", seccion="mis_entregas", tiene_plata=tiene_plata, montar=montar_de(con, nombre), nota_taller=notas_montar_de_hoy(con).get(nombre, ""), quien=nombre, horas=horas, horas_m=horas_m, viendo=viendo, nuevos=nuevos, n_nuevos=n_nuevos, r=r, en_caja=en_caja, ruta=ruta, ruta_manana=ruta_manana, viajes_manana=viajes_manana,
                   ruta_cobrar=sum(f["cobrar"] + sum(t["saldo"] for t in f.get("tambien_cobrar") or []) for f in ruta),
                   hist=hist_todo, pagos=pagos, hoy_iso=hoy.isoformat(), manana_iso=manana, viajes_pend=viajes_pend, tarifas_dil=tarifas_diligencia(con),
                   ganado_mes=round(sum(h["pago"] for h in hist if h["estado"] == "entregada" and (h["fecha"] or "")[:7] == mes), 2),
@@ -8633,7 +8635,7 @@ def despachador_ficha(request: Request, did: int, periodo: str = "", con=Depends
     efectivo = efectivo_que_tiene(con, d["nombre"])
     # cuando la que entrega es Cristina, el efectivo ya lo tiene ella: falta pasarlo al Cash flow
     tuyo = [p for p in efectivo_por_registrar(con) if p["despachador"] == d["nombre"]] if not guarda_efectivo(con, d["nombre"]) else []
-    return render(request, "despachador.html", seccion="despachadores", periodo=periodo, PERIODOS=PERIODOS, montar=montar_de(con, d["nombre"]), FORMAS_PAGO=FORMAS_PAGO, efectivo=efectivo, efectivo_total=round(sum(p["monto_usd"] or 0 for p in efectivo), 2),
+    return render(request, "despachador.html", seccion="despachadores", mi_plata=d["nombre"] in MI_PLATA, periodo=periodo, PERIODOS=PERIODOS, montar=montar_de(con, d["nombre"]), FORMAS_PAGO=FORMAS_PAGO, efectivo=efectivo, efectivo_total=round(sum(p["monto_usd"] or 0 for p in efectivo), 2),
                   efectivo_tuyo=round(sum(p["monto_usd"] or 0 for p in tuyo), 2),
                   CUENTAS_OP=con.execute("SELECT id, nombre FROM cuentas WHERE activa=1 AND tipo='operativa' ORDER BY orden").fetchall(), d=d, r=r, pendientes=pendientes, en_curso=en_curso, pagos=pagos, zonas=zonas_todas, viajes=viajes, fallidos=fallidos, dil_aprobar=dil_aprobar,
                   tarifas_dil=tarifas_diligencia(con), ruta=ruta, viajes_ruta=viajes_ruta, ruta_texto=texto_ruta(ruta, hoy, viajes_ruta), ruta_cobrar=sum(f["cobrar"] + sum(t["saldo"] for t in f.get("tambien_cobrar") or []) for f in ruta),
@@ -8710,6 +8712,43 @@ def despachador_viernes(request: Request, did: int, cobra: str = Form(""), con=D
     if not solo_admin(request): return RedirectResponse(f"/despachadores/{did}", status_code=303)
     con.execute("UPDATE despachadores SET cobra_viernes=? WHERE id=?", (1 if cobra == "1" else 0, did)); con.commit()
     return RedirectResponse(f"/despachadores/{did}", status_code=303)
+
+
+@app.post("/despachadores/{did}/plata")
+def despachador_plata(request: Request, did: int, guardado: str = Form(""), clave: str = Form(""), quitar: str = Form(""), con=Depends(db)):
+    """'Mi plata' de un despachador (Cristina, 12 dic): lo que le guarda Decopet y la contraseña con que lo ve en Mis entregas.
+    Es solo información para él: no mueve el Cash flow, ni pagos, ni gastos."""
+    if not solo_admin(request): return RedirectResponse(f"/despachadores/{did}", status_code=303)
+    if (con.execute("SELECT nombre FROM despachadores WHERE id=?", (did,)).fetchone() or [""])[0] not in MI_PLATA: return RedirectResponse(f"/despachadores/{did}", status_code=303)
+    try: g = round(float(guardado.replace(",", ".")), 2) if guardado.strip() else None
+    except ValueError: g = None
+    con.execute("UPDATE despachadores SET guardado=? WHERE id=?", (g, did))
+    if quitar: con.execute("UPDATE despachadores SET clave_plata=NULL WHERE id=?", (did,))
+    elif clave.strip(): con.execute("UPDATE despachadores SET clave_plata=? WHERE id=?", (cifrar_clave(clave.strip()), did))
+    con.commit(); return RedirectResponse(f"/despachadores/{did}", status_code=303)
+
+
+MI_PLATA = {"Ingrid"}   # solo Ingrid tiene 'Mi plata' (Cristina, 12 dic)
+_plata_fallos = {}   # despachador → horas de los intentos fallidos (para que no se pueda adivinar probando)
+
+@app.post("/mis-entregas/mi-plata")
+def mis_entregas_mi_plata(request: Request, clave: str = Form(""), con=Depends(db)):
+    """El despachador ve cuánta plata tiene: lo que Decopet le guarda + lo que se le debe por sus despachos. Solo lo suyo."""
+    u = quien_es(request); nombre = (u or {}).get("despachador")
+    if u and u["rol"] == "admin": nombre = (request.cookies.get("ver_desp") or "").strip()
+    if rol_de(request) not in ("despachador", "admin") or nombre not in DESPACHADORES or nombre not in MI_PLATA: return JSONResponse({"ok": False, "error": "No disponible."})
+    d = con.execute("SELECT guardado, clave_plata FROM despachadores WHERE nombre=?", (nombre,)).fetchone()
+    if not d or not d["clave_plata"]: return JSONResponse({"ok": False, "error": "Pídele a Cristina tu contraseña."})
+    ahora = time.time(); fallos = [t for t in _plata_fallos.get(nombre, []) if ahora - t < 600]
+    if len(fallos) >= 5: return JSONResponse({"ok": False, "error": "Muchos intentos. Prueba en 10 minutos."})
+    if not clave_correcta(clave.strip(), d["clave_plata"]):
+        _plata_fallos[nombre] = fallos + [ahora]; return JSONResponse({"ok": False, "error": "Contraseña incorrecta."})
+    _plata_fallos.pop(nombre, None)
+    r = resumen_despachador(con, nombre, datetime.date.today())
+    favor = round(r["debe"] or 0, 2)   # lo mismo que ve en 'Te deben' de su pantalla (ya con el adelanto descontado)
+    adelanto = round(r["adelanto_libre"] or 0, 2)   # lo que se le adelantó de más (su 'Adelanto recibido'): también se le resta
+    g = round(d["guardado"] or 0, 2)
+    return JSONResponse({"ok": True, "guardado": g, "favor": favor, "adelanto": adelanto, "total": round(g + favor - adelanto, 2)})
 
 
 @app.post("/despachadores/{did}/efectivo")

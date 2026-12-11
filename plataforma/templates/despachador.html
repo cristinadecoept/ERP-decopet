@@ -14,6 +14,12 @@
  {% set reclamos = pagos|selectattr('reclamo_en')|rejectattr('reclamo_resuelto')|list %}<div class="tile" role="button" tabindex="0" style="cursor:pointer" onclick="document.getElementById('dlg-pagos').showModal()" onkeydown="if(event.key==='Enter')this.click()"><b>{% if r.ultimo_pago %}{{ r.ultimo_pago.monto|usd }}{% else %}—{% endif %}</b><span>Último pago</span><i>{% if r.ultimo_pago %}{{ r.ultimo_pago.fecha|dia }}{% if r.ultimo_pago.adelanto %} · adelanto{% endif %}{% else %}todavía ninguno{% endif %}</i>{% if reclamos %}<div class="ln-alerta mini" style="margin-top:6px">⚠ dice que le falta plata</div>{% endif %}{% if pagos %}<div class="mini" style="margin-top:6px;color:var(--verde-osc);font-weight:600">Ver todos ›</div>{% endif %}</div>
 </div>{% endif %}
 {% if rol=='admin' %}<div class="desp-acc"><form method="post" action="/despachadores/{{ d.id }}/viernes" style="display:inline"><input type="hidden" name="cobra" value="{{ '0' if d.cobra_viernes else '1' }}"><label class="chk no-chk-mini{{ ' act' if d.cobra_viernes }}" style="cursor:pointer"><input type="checkbox" {{ 'checked' if d.cobra_viernes }} onchange="this.form.submit()"> <span>Se le paga los viernes</span></label></form>
+{% if mi_plata %}<details class="eq-pagar"><summary class="btn sec chico">🔒 Su plata{% if d.guardado %} · {{ d.guardado|usd }}{% endif %}</summary>
+ <form method="post" action="/despachadores/{{ d.id }}/plata" class="fal-f">
+  <span class="cf-in"><span class="mini">Le guardo $</span><input name="guardado" inputmode="decimal" value="{{ '%.2f'|format(d.guardado) if d.guardado is not none else '' }}" style="width:100px" placeholder="0.00"></span>
+  <input name="clave" type="text" autocomplete="off" placeholder="{{ 'Nueva contraseña' if d.clave_plata else 'Contraseña' }}" style="width:150px">
+  <button class="btn chico">Guardar</button>{% if d.clave_plata %}<button class="btn sec chico" name="quitar" value="1">Quitar contraseña</button>{% endif %}</form>
+ <div class="mini" style="margin-top:6px">{{ d.nombre }} ve en Mis entregas lo guardado + lo que le deben. No toca el Cash flow.</div></details>{% endif %}
 <details class="eq-pagar"><summary class="btn sec chico">Darle un adelanto</summary>
  <form method="post" action="/despachadores/{{ d.id }}/adelanto" class="fal-f">
   <span class="cf-in"><span class="mini">$</span><input name="monto" inputmode="decimal" required style="width:100px" placeholder="0.00"></span>
