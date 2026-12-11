@@ -277,3 +277,16 @@ async function avTaller(b, datos){
   } catch (e) { b.textContent = 'No se pudo avisar'; }
   setTimeout(() => { b.innerHTML = t; b.disabled = false; }, 4000);
 }
+
+function confeti(){ /* papelitos de colores: Mi plata de Ingrid y un día que se vende más que ayer (Cristina, 12 dic) */
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+ const c=document.createElement('canvas'), x=c.getContext('2d'), W=c.width=innerWidth, H=c.height=innerHeight;
+ c.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:9999'; document.body.append(c);
+ const col=['#2f6b4f','#8fd3ab','#e07a3a','#f2c14e','#f58fb0','#5aa9e6'];
+ const p=Array.from({length:160},()=>({x:W/2+(Math.random()-.5)*W*.3,y:H*.35,vx:(Math.random()-.5)*14,vy:-Math.random()*16-6,g:.35+Math.random()*.2,
+  w:6+Math.random()*6,h:8+Math.random()*8,r:Math.random()*6,vr:(Math.random()-.5)*.4,c:col[Math.random()*col.length|0]}));
+ const t0=performance.now();
+ (function paso(t){ x.clearRect(0,0,W,H); const fin=t-t0>3200;
+  p.forEach(q=>{q.vy+=q.g; q.vx*=.99; q.x+=q.vx; q.y+=q.vy; q.r+=q.vr; x.save(); x.translate(q.x,q.y); x.rotate(q.r);
+   x.globalAlpha=Math.max(0,1-(t-t0)/3200); x.fillStyle=q.c; x.fillRect(-q.w/2,-q.h/2,q.w,q.h*Math.abs(Math.cos(q.r))); x.restore()});
+  fin?c.remove():requestAnimationFrame(paso) })(t0) }

@@ -5400,6 +5400,19 @@ def _():
         con.close()
 
 
+@prueba("Inicio: papelitos solo el día que se vende más que ayer")
+def _():
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin"); hoy = datetime.date.today(); ay = (hoy - datetime.timedelta(days=1)).isoformat(); h = hoy.isoformat()
+        viejo = A.ventas_por_dia
+        try:
+            A.ventas_por_dia = lambda con, a, b: {k: v for k, v in {ay: (300, 3), h: (450, 4)}.items() if a <= k <= b}
+            assert "confeti-ventas-" in c.get("/inicio").text, "hoy va mejor que ayer"
+            A.ventas_por_dia = lambda con, a, b: {k: v for k, v in {ay: (300, 3), h: (200, 2)}.items() if a <= k <= b}
+            assert "confeti-ventas-" not in c.get("/inicio").text, "hoy todavía no supera a ayer"
+        finally: A.ventas_por_dia = viejo
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

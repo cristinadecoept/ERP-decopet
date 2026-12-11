@@ -90,6 +90,8 @@ async function avEnviar(f){const b=f.querySelector('button'),r=document.getEleme
   <div class="hoy-hero-cab"><div><b>{{ v.venta|usd }}</b><span>Ventas de hoy</span></div><i>{{ v.n }} {{ 'orden' if v.n == 1 else 'órdenes' }}{% if v.extras %} + {{ v.extras }} cobro{{ 's' if v.extras!=1 }} suelto{{ 's' if v.extras!=1 }}{% endif %}{% if v.por_cobrar %} · <a href="/ordenes?vista=por_cobrar_hoy" class="hg-cobrar">{{ v.por_cobrar|usd }} por cobrar</a>{% endif %}<br>promedio del mes {{ prom|usd }} por día</i></div>
   <div class="sem-cab"><span>Esta semana</span><b>{{ sem.total|usd }}</b>{% if sem.pct is not none %}<em class="{{ 'sube' if sem.pct >= 0 else 'baja' }}">{{ '▲' if sem.pct >= 0 else '▼' }} {{ sem.pct|abs }}%</em><small>vs la pasada ({{ sem.antes|usd }})</small>{% endif %}</div>
   {% set mx = sem.dias|map(attribute=1)|max %}{% set mx = mx if mx else 1 %}{% set B = 128 %}{% set H = 100 %}
+  {% if serie|length >= 2 and serie[-1][1] > serie[-2][1] %}<script>/* hoy ya se vendió más que ayer: papelitos, una vez al día (Cristina, 12 dic) */
+  addEventListener('DOMContentLoaded',()=>{const k='confeti-ventas-{{ hoy_iso }}'; if(!localStorage.getItem(k)){localStorage.setItem(k,'1'); confeti()}})</script>{% endif %}
   <svg viewBox="0 0 350 162" class="cf-svg hoy-graf sem-graf" role="img" aria-label="Ventas de esta semana">
    {% for d, tt in sem.dias %}{% set x = loop.index0 * 50 %}{% set hh = (tt/mx*H)|round(1) %}{% set es_hoy = d == hoy_fecha %}{% set futuro = d > hoy_fecha %}
    <g class="hg-col{{ ' hoy' if es_hoy }}{{ ' fut' if futuro }}">
