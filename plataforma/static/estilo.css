@@ -1896,3 +1896,4 @@ html.oscuro .emb-caja{background:#2e2610;border-color:#7a6224}html.oscuro .emb-t
 .sem-graf .hg-valor{font-size:11px;font-weight:600;fill:var(--tinta)}.sem-graf .sem-dia{font-size:11px}
 html.oscuro .sem-cab em.sube{background:#1d3a2a;color:#8fd3ab}html.oscuro .sem-cab em.baja{background:#3d2618;color:#f0a77a}
 @media(max-width:600px){.sem-graf .hg-valor{font-size:15px}.sem-graf .sem-dia{font-size:14px}}
+.an-g2.an-flujo{align-items:stretch}
