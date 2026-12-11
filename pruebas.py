@@ -4595,7 +4595,7 @@ def _():
         ingrid = h.split("Montar a Ingrid")[1].split('class="tarjeta"')[0]
         cristina = h.split("Montar a Cristina")[1].split('class="tarjeta"')[0]
         assert "1× Bar Prueba" in ingrid and "embalar" not in ingrid and "Tealca" not in ingrid, ingrid
-        assert "2× Bar Prueba" in cristina and "va a la agencia · embalar" in cristina and "Tealca Catia" not in cristina, cristina
+        assert "2× Bar Prueba" in cristina and "📦 Va embalado" in cristina and "Tealca Catia" not in cristina, cristina
         juan = h.split("Montar a Juan")[1].split('class="tarjeta"')[0]
         para = h.split("Embalar para Tealca")[1].split('class="tarjeta"')[0]
         assert "1× Bar Prueba" in juan and "embalar" not in juan, juan

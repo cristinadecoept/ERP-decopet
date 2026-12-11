@@ -24,7 +24,7 @@
  <form method="post" action="/taller/montado" data-msg="¿Ya está {{ 'embalado todo lo que va ' ~ d[0]|lower ~ d[1:] if d.startswith('Para ') else 'montado todo lo de ' ~ d }}? A Cristina le llega el aviso." onsubmit="event.preventDefault();preguntar(this.dataset.msg,{si:'Sí, listo',no:'Todavía no'}).then(ok=>ok&&this.submit())"><input type="hidden" name="despachador" value="{{ d }}"><button class="btn chico">Listo</button></form>
  {% if es_cristina %}<form method="post" action="/taller/montar-quitar" onsubmit="event.preventDefault();preguntar('¿Quitarle al taller todo lo de {{ d }}?',{si:'Sí, quitar',no:'Dejarlo'}).then(ok=>ok&&this.submit())"><input type="hidden" name="despachador" value="{{ d }}"><button class="btn sec chico">Quitar</button></form>{% endif %}</div>
 <div style="margin-top:8px">{% if notas_montar.get(d) %}<div class="nota-taller mt-dice">📝 {{ d }} dice: {{ notas_montar[d] }}</div>{% endif %}{% if ks.cosas %}<div>{{ ks.cosas|platos }}</div>{% endif %}{% for n in ks.notas %}<div class="nota-taller">📝 {{ n }}</div>{% endfor %}
-  {% if ks.agencia %}<div>{{ ks.agencia|platos }} <span class="ag-t">{{ 'embalar' if d.startswith('Para ') else 'va a la agencia · embalar' }}</span></div>{% endif %}</div></div>{% endfor %}
+  {% if ks.agencia %}<div class="emb-caja"><div class="emb-t">📦 Va embalado</div>{{ ks.agencia|lleva_items }}</div>{% endif %}</div></div>{% endfor %}
 
 <div id="tl-llega" class="tarjeta {{ '' if llegadas else 'vacia' }}" style="order:{{ 0 if llegadas else 3 }}"><h3 class="tl-h">🚚 Lo que tiene que llegar</h3>
 {% if llegadas %}{% for l in llegadas %}<div class="tl-it">
