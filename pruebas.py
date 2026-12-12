@@ -5413,6 +5413,39 @@ def _():
         finally: A.ventas_por_dia = viejo
 
 
+@prueba("Reembolso: la orden entregada sale de ventas, la plata baja una sola vez en su caja, no es gasto y el despachador cobra igual")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today(); h = hoy.isoformat(); yo = "Ingrid"
+        cta = con.execute("SELECT id, nombre FROM cuentas WHERE activa=1 ORDER BY id LIMIT 1").fetchone()
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Shaddai Prueba','Shaddai','04220000001')").lastrowid
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,delivery,origen_excel,tipo_entrega,despachador,despachador_pagado,fecha_entrega)
+                             VALUES ('#D1',?,'entregada','pagada',110,6,0,'delivery',?,0,?)""", (cid, yo, h)).lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total) VALUES (?,'Rampa Nueva',1,104,104)", (oid,))
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,cuenta,fecha,estado) VALUES (?,?,110,?,?,'confirmado')", (oid, cta["nombre"], cta["nombre"], h + " 10:00"))
+        con.commit()
+        saldo = lambda: A.libro_caja(con)[0]["saldo"] if A.libro_caja(con) else 0
+        venta = lambda: round(sum(f["linea"] for f in A.entradas_ordenes(con, h, h) if f["oid"] == oid), 2)
+        assert venta() == 110
+        s0, debe0, n_gastos = saldo(), A.resumen_despachador(con, yo, hoy)["debe"], con.execute("SELECT COUNT(*) FROM gastos").fetchone()[0]
+        sesion_de(c, "taller"); c.post(f"/ordenes/{oid}/devolver", data={"monto": "110", "caja": str(cta["id"])})
+        assert con.execute("SELECT estado FROM ordenes WHERE id=?", (oid,)).fetchone()[0] == "entregada", "solo Cristina reembolsa"
+        sesion_de(c, "admin")
+        assert "Reembolsar" in c.get(f"/ordenes/{oid}/panel").text
+        c.post(f"/ordenes/{oid}/devolver", data={"monto": "110", "caja": str(cta["id"]), "fecha": h})
+        o = con.execute("SELECT estado, estado_pago FROM ordenes WHERE id=?", (oid,)).fetchone()
+        assert tuple(o) == ("cancelada", "reembolsada"), tuple(o)
+        assert venta() == 0, "ya no cuenta como venta"
+        assert round(s0 - saldo(), 2) == 110, "la plata sale de la caja"
+        assert con.execute("SELECT COUNT(*) FROM gastos").fetchone()[0] == n_gastos, "no es un gasto"
+        assert A.resumen_despachador(con, yo, hoy)["debe"] == debe0, "el delivery que hizo Ingrid se le sigue debiendo"
+        c.post(f"/ordenes/{oid}/devolver", data={"monto": "110", "caja": str(cta["id"])})
+        assert round(s0 - saldo(), 2) == 110, "no se devuelve dos veces"
+        assert "Reembolsar" not in c.get(f"/ordenes/{oid}/panel").text
+        con.close()
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

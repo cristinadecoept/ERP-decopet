@@ -1912,7 +1912,8 @@ def orden_panel(request: Request, oid: int, con=Depends(db)):
     o["hechas"].sort(key=lambda h: (h["fecha"] or "", h["n"]), reverse=True)
     vendibles = con.execute("""SELECT id, nombre, precio, requiere_color FROM productos WHERE activo=1 AND tipo NOT IN ('opcion','insumo') AND COALESCE(sku,'') NOT LIKE 'PACK%'
                                ORDER BY categoria, nombre""").fetchall()
-    return render(request, "_orden_panel.html", o=o, vendibles=vendibles)
+    cajas = con.execute("SELECT id, nombre FROM cuentas WHERE activa=1 ORDER BY orden").fetchall() if solo_admin(request) else []
+    return render(request, "_orden_panel.html", o=o, vendibles=vendibles, cajas=cajas, hoy_iso=datetime.date.today().isoformat())
 
 
 def registrar(con, oid, uid, accion, detalle=None, motivo=None):
@@ -2012,6 +2013,37 @@ def cambiar_estado(request: Request, oid: int, estado: str = Form(...), motivo: 
     if estado == "entregada": cerrar_viaje_si_ya_se_entrego(con, oid)   # era lo último del viaje a la agencia: el viaje se hizo
     elif estado == "cancelada": soltar_de_viaje(con, oid)
     registrar(con, oid, uid, "estado", f"{E_LABEL[o['estado']]} → {E_LABEL[estado]}", motivo or None)
+    con.commit(); return volver(oid, request)
+
+
+@app.post("/ordenes/{oid}/devolver")
+def orden_devolver(request: Request, oid: int, monto: str = Form("0"), caja: str = Form(""), fecha: str = Form(""),
+                   volvio: str = Form(""), con=Depends(db)):
+    """El cliente pidió que le devuelvan la plata (Cristina, 13 dic: #9483). Sirve también si ya se entregó.
+    La plata sale de la caja que elijas (no es un gasto: es plata de él que vuelve) y la orden queda cancelada y reembolsada,
+    así deja de contar en ventas, Analítica y Crecimiento. El delivery que ya hizo el despachador se le sigue debiendo."""
+    if not solo_admin(request): return volver(oid, request)
+    o = con.execute("SELECT o.*, c.nombre cliente FROM ordenes o LEFT JOIN clientes c ON c.id=o.cliente_id WHERE o.id=?", (oid,)).fetchone()
+    if not o or o["estado"] == "cancelada": return volver(oid, request)
+    pagado = con.execute("SELECT COALESCE(SUM(monto_usd),0) FROM pagos WHERE orden_id=? AND estado='confirmado'", (oid,)).fetchone()[0]
+    m = round(min(cifra(monto) or 0, pagado), 2)
+    cta = con.execute("SELECT id, nombre FROM cuentas WHERE id=? AND activa=1", (int(caja) if caja.isdigit() else 0,)).fetchone()
+    if m <= 0 or not cta: return volver(oid, request)
+    f = fecha or datetime.date.today().isoformat(); uid = uid_de(request)
+    con.execute("""INSERT INTO movimientos (fecha, tipo, cuenta_origen_id, monto_usd, monto_real, moneda, concepto, categoria, usuario_id)
+                   VALUES (?,'salida',?,?,?,'USD',?,'Reembolso a cliente',?)""",
+                (f, cta["id"], m, m, f"Reembolso a cliente · {o['numero']} · {o['cliente'] or ''}", uid))
+    # el despachador ya hizo el viaje: su pago no se pierde porque la orden se cancele
+    if o["estado"] == "entregada" and o["despachador"] and not o["despachador_pagado"] and (o["delivery"] or 0) > 0:
+        con.execute("""INSERT INTO viajes_despachador (tipo, orden_id, fecha, despachador, monto, motivo, usuario_id)
+                       VALUES ('diligencia',?,?,?,?,?,?)""",
+                    (oid, o["fecha_entrega"] or f, o["despachador"], o["delivery"], f"Entrega de la {o['numero']} (reembolsada al cliente)", uid))
+    if volvio:   # el producto regresó: vuelve al inventario
+        con.execute("DELETE FROM mov_inventario WHERE orden_id=? AND tipo='salida'", (oid,))
+    con.execute("UPDATE ordenes SET estado='cancelada', estado_pago='reembolsada' WHERE id=?", (oid,))
+    soltar_de_viaje(con, oid)
+    registrar(con, oid, uid, "estado", f"{E_LABEL[o['estado']]} → Cancelada", "Reembolso al cliente")
+    registrar(con, oid, uid, "pago", f"Reembolsado {fmt_usd(m)} desde {cta['nombre']} el {f}" + (" · el producto volvió al inventario" if volvio else ""))
     con.commit(); return volver(oid, request)
 
 
