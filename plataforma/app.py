@@ -6258,11 +6258,16 @@ RESULTADOS = {"compro": "Compró", "mensaje": "Mensaje enviado", "fecha": "Lo qu
 # qué opciones se ofrecen según el tipo de seguimiento
 RESULTADOS_POR_TIPO = {"primer_repuesto": ["compro", "mensaje", "fecha", "no_se_adapto", "ya_no_usa"], "cumple": ["felicitado"], "cobro": ["pago", "mensaje"], "basico": ["paso_pro", "otro_basico", "mensaje", "fecha", "no_le_interesa"], "*": ["compro", "mensaje", "fecha", "no_se_adapto", "ya_no_usa"]}   # el perro no se adaptó: también en los repuestos siguientes (Cristina, 12 nov)
 REINTENTO_DIAS = 3   # cobro: "Mensaje enviado" sin respuesta → vuelve a aparecer a los 3 días
-PAUSAS_SEG = [3, 7, 14, 60]   # los demás: 2º a los 3 días, 3º a la semana, 4º a las 2 semanas; sin respuesta descansa 2 meses y empieza de nuevo
+PAUSAS_SEG = [3, 7, 14]   # los demás: 2º a los 3 días, 3º a la semana, 4º a las 2 semanas
+# Cristina (13 dic 2026): 4 mensajes sin respuesta y se tira la toalla: no sale más (si vuelve a comprar, empieza de cero).
+# Y quien lleva más de 4 meses sin comprar tampoco sale: no vale la pena escribirle.
+MAX_SIN_RESPUESTA = len(PAUSAS_SEG) + 1
+MAX_DIAS_SIN_COMPRA = 120
 
 def pausa_seg(tipo, intentos):
-    """Días hasta que vuelve a salir, con los intentos ya hechos contando el de hoy."""
-    return REINTENTO_DIAS if tipo == "cobro" else PAUSAS_SEG[(intentos - 1) % len(PAUSAS_SEG)]
+    """Días hasta que vuelve a salir, con los intentos ya hechos contando el de hoy. None: no sale más."""
+    if tipo == "cobro": return REINTENTO_DIAS
+    return PAUSAS_SEG[intentos - 1] if intentos <= len(PAUSAS_SEG) else None
 
 def estado_resultado(r):
     """Texto del resultado elegido en Contactado: 'Mensaje enviado', 'Compró', 'Lo quiere el jue 25/09'..."""
@@ -6279,22 +6284,27 @@ def estado_seg(r, hoy):
 
 def intento_seg(r):
     """Qué intento toca, el mismo número de la pastilla. El que pidió otro día no es un intento: se le escribe como la primera vez.
-    Después del descanso de 2 meses la cuenta vuelve a empezar; el cobro sigue contando."""
+    El cobro sigue contando."""
     if not r or (r["resultado"] == "fecha" and r["posponer_hasta"]): return 1
-    return r["intentos"] + 1 if r["tipo"] == "cobro" else r["intentos"] % len(PAUSAS_SEG) + 1
+    return r["intentos"] + 1 if r["tipo"] == "cobro" else min(r["intentos"], len(PAUSAS_SEG)) + 1
 
 def seguimientos_pendientes(con, umbral=None, ventana=1):
     """Seguimientos personalizados: cada miembro PRO se activa según SU fecha de entrega (del porche o del último repuesto)
     más su intervalo propio (cada cuánto compra repuesto; si no hay historial, 21 días). Es 'hoy' solo el día exacto
     (Cristina, 3 oct 2026); desde el día siguiente, si no se contactó, pasa a 'atrasado' (se ve en Seguimientos, no en Inicio).
     Entran también los clientes viejos de Airtable (ficha PRO o Básico, sin el porche como pedido, o solo en el Registro
-    de ventas) y nadie sale de la lista por llevar mucho sin comprar: se deja de escribirle solo si se marca 'Ya no lo usa'.
+    de ventas). Quien lleva más de MAX_DIAS_SIN_COMPRA sin comprar o no respondió 4 mensajes ya no sale (Cristina, 13 dic 2026).
     Salvo los de Airtable que nunca compraron repuesto (ni en las órdenes ni en el Registro de ventas): esos no salen.
     Los que ya estaban vencidos antes de INTEGRAR_DESDE no entran de golpe: cada día se suman VIEJOS_POR_DIA a 'Hoy',
     primero los que compraron hace menos y más veces. El que no se contactó el día que le tocaba sigue en 'Hoy' los días
     siguientes con la marca 'Atrasado' (Cristina, 29 oct 2026: antes pasaba a la pestaña Atrasados y se perdía de vista)."""
     if umbral is None: umbral = CICLO_REPUESTO
     hoy = datetime.date.today(); h = hoy.isoformat(); out = []; viejos = []
+    registro = {k: (u, n) for k, u, n in con.execute("SELECT lower(trim(cliente)), MAX(substr(fecha,1,10)), COUNT(*) FROM registro_ventas GROUP BY 1")}
+    def lejos(nombre, *fechas):
+        """Más de MAX_DIAS_SIN_COMPRA sin comprar (mirando también el Registro de ventas): ya no se le escribe."""
+        ult = max([f[:10] for f in fechas if f] + [registro.get((nombre or "").strip().lower(), (None, 0))[0] or ""])
+        return not ult or (hoy - datetime.date.fromisoformat(ult)).days > MAX_DIAS_SIN_COMPRA
     hechos = {r["clave"]: r for r in con.execute("SELECT * FROM seguimientos")}
     def es_viejo(ref, intervalo):
         """¿Ya estaba vencido antes de INTEGRAR_DESDE? Entonces entra de a poco, no de golpe."""
@@ -6337,7 +6347,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
         fechas_ref = [x for x in (ult, m["porche"]) if x]
         if not fechas_ref: continue
         ref = max(fechas_ref); dias = (hoy - datetime.date.fromisoformat(ref[:10])).days
-        if dias < intervalo: continue
+        if dias < intervalo or lejos(m["nombre"], ref): continue
         primero = ult is None or (m["porche"] is not None and ult < m["porche"])
         if ult is None and m["porche_origen"] == ORIGEN_AIRTABLE and airtable_sin_repuesto(m["nombre"]): continue
         clave = f"seg:{m['id']}:{ref[:10]}"
@@ -6354,14 +6364,13 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
     out.sort(key=lambda s: (s["fase"] != "hoy", s["atraso"]))
     # PRO de Airtable sin ningún pedido en el ERP: su última compra sale del Registro de ventas, cruzando por el nombre.
     # Solo sirve para saber cuándo escribirle; el ritmo de compra sigue saliendo de las órdenes.
-    registro = {k: (u, n) for k, u, n in con.execute("SELECT lower(trim(cliente)), MAX(substr(fecha,1,10)), COUNT(*) FROM registro_ventas GROUP BY 1")}
     for c_ in con.execute("""SELECT c.id, c.nombre, c.telefono, c.porche_tamano FROM clientes c
         WHERE c.porche_version='PRO' AND NOT EXISTS (SELECT 1 FROM ordenes o WHERE o.cliente_id=c.id AND o.estado!='cancelada')"""):
         ult, n = registro.get((c_["nombre"] or "").strip().lower(), (None, 0))
         if c_["id"] in sin_perro or not ult or airtable_sin_repuesto(c_["nombre"]): continue
         r = dict(c_, ult=ult, n=n)
         dias = (hoy - datetime.date.fromisoformat(r["ult"])).days
-        if dias < CICLO_REPUESTO: continue
+        if dias < CICLO_REPUESTO or lejos(r["nombre"], r["ult"]): continue
         clave = f"seg:{r['id']}:{r['ult']}"
         if not vivo(clave): continue
         atraso = dias - CICLO_REPUESTO
@@ -6381,7 +6390,7 @@ def seguimientos_pendientes(con, umbral=None, ventana=1):
         GROUP BY c.id HAVING basico IS NOT NULL AND tiene_pro=0"""):
         if b["id"] in sin_perro or b["id"] in ya_pro: continue
         dias = (hoy - datetime.date.fromisoformat(b["basico"][:10])).days
-        if dias < CICLO_REPUESTO: continue
+        if dias < CICLO_REPUESTO or lejos(b["nombre"], b["basico"]): continue
         clave = f"basico:{b['id']}:{b['basico'][:10]}"
         if not vivo(clave): continue
         atraso = dias - CICLO_REPUESTO
@@ -6514,7 +6523,9 @@ def seguimiento_hecho(request: Request, clave: str = Form(...), cliente_id: int 
     prev = con.execute("SELECT intentos FROM seguimientos WHERE clave=?", (clave,)).fetchone()
     if resultado == "mensaje":
         hechos = (prev["intentos"] if prev else 0) + (0 if corrige and prev else 1)
-        hasta = (hoy + datetime.timedelta(days=pausa_seg(tipo, hechos))).isoformat()
+        pausa = pausa_seg(tipo, hechos)
+        if pausa is None: resultado = "no_responde"   # 4º sin respuesta: no sale más
+        else: hasta = (hoy + datetime.timedelta(days=pausa)).isoformat()
     elif resultado == "fecha":
         hasta = fecha or hoy.isoformat()   # vuelve a salir ese día: "lo quiere para hoy"
         # si tiene pack con saldo o repuesto prepagado, se programa el retiro para esa fecha y ya sale en Operaciones

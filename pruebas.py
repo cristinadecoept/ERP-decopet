@@ -2854,7 +2854,7 @@ def _cliente_con_repuesto_vencido(con, sku="PRO-M"):
     return cid, f"seg:{cid}:{entrega}"
 
 
-@prueba("Seguimientos: cada intento abre un WhatsApp distinto, con su nombre y el de la mascota; después del descanso vuelve a empezar desde el primero")
+@prueba("Seguimientos: cada intento abre un WhatsApp distinto, con su nombre y el de la mascota")
 def _():
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
@@ -2863,13 +2863,13 @@ def _():
         def el_mensaje():
             return next(s_ for s_ in A.seguimientos_pendientes(con) if s_["cliente_id"] == cid)
         vistos = []
-        for intentos in (0, 1, 2, 3, 4, 5):
+        for intentos in (0, 1, 2, 3):
             if intentos:
                 con.execute("INSERT OR REPLACE INTO seguimientos (cliente_id,tipo,clave,resultado,posponer_hasta,intentos) VALUES (?,'primer_repuesto',?,'mensaje',?,?)",
                             (cid, clave, datetime.date.today().isoformat(), intentos))
                 con.commit()
             s_ = el_mensaje()
-            toca = intentos % 4 + 1
+            toca = intentos + 1
             assert s_["intento"] == toca and s_["estado"] == (f"{toca}º intento" if toca > 1 else "Pendiente"), s_
             m = A.mensajes_repuesto(con, s_)
             vistos.append(m[0])
@@ -2880,11 +2880,10 @@ def _():
                 assert len(set(m)) == 3, "'Otra versión' ofrece los tres"
             if toca > 2: assert "mediano" in m[0], m[0]
         assert len(set(vistos[:4])) == 4, "1º, 2º, 3º y 4º son distintos"
-        assert vistos[4] == vistos[0] and vistos[5] == vistos[1], "después del descanso empieza de nuevo"
         con.close()
 
 
-@prueba("Seguimientos: sin respuesta sale a los 3 días, a la semana y a las 2 semanas; luego descansa 2 meses. El cobro sigue cada 3 días y corregir no cuenta otro intento")
+@prueba("Seguimientos: sin respuesta sale a los 3 días, a la semana y a las 2 semanas; al 4º sin respuesta no sale más. El cobro sigue cada 3 días y corregir no cuenta otro intento")
 def _():
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
@@ -2894,9 +2893,13 @@ def _():
         def marcar(clave_, tipo, **extra):
             c.post("/seguimientos/hecho", data=dict(clave=clave_, cliente_id=cid, tipo=tipo, resultado="mensaje", **extra), follow_redirects=False)
             r = con.execute("SELECT posponer_hasta, intentos FROM seguimientos WHERE clave=?", (clave_,)).fetchone()
-            return (datetime.date.fromisoformat(r["posponer_hasta"]) - hoy).days, r["intentos"]
-        assert [marcar(clave, "primer_repuesto")[0] for _ in range(5)] == [3, 7, 14, 60, 3]
-        assert marcar(clave, "primer_repuesto", corrige="1") == (3, 5), "corregir no cuenta otro intento"
+            return (datetime.date.fromisoformat(r["posponer_hasta"]) - hoy).days if r["posponer_hasta"] else None, r["intentos"]
+        assert marcar(clave, "primer_repuesto")[0] == 3
+        assert marcar(clave, "primer_repuesto", corrige="1") == (3, 1), "corregir no cuenta otro intento"
+        assert [marcar(clave, "primer_repuesto")[0] for _ in range(3)] == [7, 14, None]
+        assert con.execute("SELECT resultado FROM seguimientos WHERE clave=?", (clave,)).fetchone()[0] == "no_responde"
+        con.execute("UPDATE seguimientos SET hecho_en='2000-01-01'"); con.commit()
+        assert clave not in {s_["clave"] for s_ in A.seguimientos_pendientes(con)}, "4 mensajes sin respuesta: no sale más"
         assert [marcar("cobro:1:2026-10-01", "cobro")[0] for _ in range(5)] == [3, 3, 3, 3, 3]
         assert A.estado_seg({"tipo": "cobro", "resultado": "mensaje", "posponer_hasta": "2026-11-04", "intentos": 4}, hoy) == "5º intento"
         con.close()
@@ -3085,7 +3088,7 @@ def _():
 def _():
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
-        hace = (datetime.date.today() - datetime.timedelta(days=190)).isoformat()
+        hace = (datetime.date.today() - datetime.timedelta(days=100)).isoformat()
         pro = con.execute("SELECT id, nombre FROM productos WHERE sku='PRO-G'").fetchone()
         ids = {}
         for n, (nombre, origen) in enumerate([("Airtable Sin Repuesto", 2), ("Airtable Con Muñoz", 2), ("Nuevo Del Erp", 0)]):
@@ -3107,7 +3110,7 @@ def _():
 
 
 def _seguimientos_viejos():
-    """Una base con clientes de Airtable: Alesia (repuesto hace 71 días), uno de hace 300, un Básico, uno solo en el
+    """Una base con clientes de Airtable: Alesia (repuesto hace 71 días), uno de hace 300 (ya no sale), un Básico, uno solo en el
     Registro de ventas, uno sin porche y uno normal del ERP (porche hace 21 días: le toca hoy)."""
     con = base_limpia(); hoy = datetime.date.today()
     for sku, nombre, cat in (("REP-G", "Repuesto Grande", "repuesto"), ("REP-M", "Repuesto Mediano", "repuesto"), ("PRO-M", "Porche PRO Mediano", "porche")):
@@ -3121,12 +3124,12 @@ def _seguimientos_viejos():
     for k, nombre, version, tam in (("alesia", "Alesia Prueba", "PRO", "Grande"), ("vieja", "Vieja Prueba", "PRO", None), ("basico", "Básico Prueba", "Básico", None),
                                     ("registro", "Registro Prueba", "PRO", "Mediano"), ("sin_ficha", "Sin Porche Prueba", None, None), ("normal", "Normal Prueba", None, None)):
         ids[k] = con.execute("INSERT INTO clientes (nombre,nombre_pila,porche_version,porche_tamano) VALUES (?,?,?,?)", (nombre, nombre.split()[0], version, tam)).lastrowid
-    pedido(ids["alesia"], "REP-G", 140); pedido(ids["alesia"], "REP-G", 71)
+    pedido(ids["alesia"], "REP-G", 100); pedido(ids["alesia"], "REP-G", 71)
     pedido(ids["vieja"], "REP-M", 300)
     pedido(ids["basico"], "REP-M", 60)
     pedido(ids["sin_ficha"], "REP-M", 40)
     pedido(ids["normal"], "PRO-M", 21)
-    con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio,cantidad) VALUES (?,' registro prueba','Repuesto',24,1)", ((hoy - datetime.timedelta(days=200)).isoformat(),))
+    con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,precio,cantidad) VALUES (?,' registro prueba','Repuesto',24,1)", ((hoy - datetime.timedelta(days=100)).isoformat(),))
     con.commit()
     return con, ids
 
@@ -3137,20 +3140,20 @@ def _con_ajustes(viejos_por_dia):
     return antes
 
 
-@prueba("Seguimientos: los clientes viejos de Airtable entran (ficha PRO, Básico, solo en el Registro de ventas), aunque lleven meses sin comprar; el que no tiene porche no")
+@prueba("Seguimientos: los clientes viejos de Airtable entran (ficha PRO, Básico, solo en el Registro de ventas); el que no tiene porche o lleva más de 4 meses sin comprar no")
 def _():
     antes = _con_ajustes(10)
     try:
         con, ids = _seguimientos_viejos()
         segs = {s_["cliente_id"]: s_ for s_ in A.seguimientos_pendientes(con)}
         assert segs[ids["alesia"]]["tipo"] == "repuesto" and segs[ids["alesia"]]["que"] == "Repuesto Grande", segs.get(ids["alesia"])
-        assert ids["vieja"] in segs, "300 días sin comprar: igual hay que escribirle"
+        assert ids["vieja"] not in segs, "300 días sin comprar: no vale la pena escribirle"
         assert segs[ids["basico"]]["tipo"] == "basico", "ficha Básico: se le pregunta cómo le fue"
         assert segs[ids["registro"]]["que"] == "Repuesto Mediano", "sin pedidos en el ERP: su última compra sale del Registro de ventas"
         assert ids["sin_ficha"] not in segs, "sin porche ni ficha: no es miembro"
-        con.execute("INSERT INTO seguimientos (cliente_id,tipo,clave,resultado,intentos) VALUES (?,?,?,'ya_no_usa',1)", (ids["vieja"], "repuesto", segs[ids["vieja"]]["clave"]))
+        con.execute("INSERT INTO seguimientos (cliente_id,tipo,clave,resultado,intentos) VALUES (?,?,?,'ya_no_usa',1)", (ids["alesia"], "repuesto", segs[ids["alesia"]]["clave"]))
         con.commit()
-        assert ids["vieja"] not in {s_["cliente_id"] for s_ in A.seguimientos_pendientes(con)}, "'Ya no lo usa': deja de salir"
+        assert ids["alesia"] not in {s_["cliente_id"] for s_ in A.seguimientos_pendientes(con)}, "'Ya no lo usa': deja de salir"
     finally:
         A.VIEJOS_POR_DIA, A.INTEGRAR_DESDE = antes
 
@@ -3170,7 +3173,7 @@ def _():
         con.execute("UPDATE seguimientos_integrados SET dia=?", (ayer,)); con.commit()   # como si hubieran entrado ayer
         segs = {s_["cliente_id"]: s_ for s_ in A.seguimientos_pendientes(con)}
         assert segs[ids["alesia"]]["fase"] == "hoy" and segs[ids["alesia"]]["estado"] == "Atrasado · 1 d", "no se contactó ayer: sigue en Hoy, marcado Atrasado"
-        assert segs[ids["registro"]]["fase"] == "hoy" and segs[ids["vieja"]]["fase"] == "hoy", "hoy entran los 2 siguientes"
+        assert segs[ids["registro"]]["fase"] == "hoy" and ids["vieja"] not in segs, "hoy entra el siguiente; el de hace 300 días no"
     finally:
         A.VIEJOS_POR_DIA, A.INTEGRAR_DESDE = antes
 
