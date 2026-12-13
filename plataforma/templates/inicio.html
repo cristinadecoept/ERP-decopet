@@ -98,7 +98,7 @@ async function avEnviar(f){const b=f.querySelector('button'),r=document.getEleme
     {% if futuro %}<rect class="sem-vacia" x="{{ x + 8 }}" y="{{ B - 24 }}" width="34" height="24" rx="6"/>
     {% elif hh >= 6 %}<rect class="hg-barra" x="{{ x + 8 }}" y="{{ B - hh }}" width="34" height="{{ hh }}" rx="6"/>
     {% else %}<rect class="hg-cero" x="{{ x + 8 }}" y="{{ B - 3 }}" width="34" height="3" rx="1.5"/>{% endif %}
-    {% if not futuro %}<text x="{{ x + 25 }}" y="{{ B - [hh, 3]|max - 6 }}" class="hg-valor" text-anchor="middle">{{ ('${:.1f}k'.format(tt/1000)).replace('.0k','k').replace('.', ',') if tt >= 1000 else '${:,.0f}'.format(tt) }}</text>{% endif %}
+    {% if not futuro %}<text x="{{ x + 25 }}" y="{{ B - [hh, 3]|max - 6 }}" class="hg-valor dinero" text-anchor="middle">{{ ('${:.1f}k'.format(tt/1000)).replace('.0k','k').replace('.', ',') if tt >= 1000 else '${:,.0f}'.format(tt) }}</text>{% endif %}
    </g>
    <text x="{{ x + 25 }}" y="150" class="cf-ax sem-dia{{ ' hg-hoy-t' if es_hoy }}" text-anchor="middle">{{ 'hoy' if es_hoy else ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'][loop.index0] }}</text>{% endfor %}
   </svg>
