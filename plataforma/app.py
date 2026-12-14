@@ -2157,10 +2157,12 @@ async def editar_orden(request: Request, oid: int, con=Depends(db)):
 
 
 def perso_cashea(con, o, lineas):
-    """En Cashea el personalizado se cobra aparte (pago móvil): lo que suma para dejarlo sin IVA ni comisión de Cashea."""
+    """En Cashea el personalizado y la malla se cobran aparte (pago móvil): lo que suman para dejarlos sin IVA ni comisión de Cashea."""
     if o["canal"] != "cashea": return 0
     precio = (con.execute("SELECT precio FROM productos WHERE sku='OPC-PERSO'").fetchone() or [0])[0] or 0; ids = perso_ids(con)
-    return round(sum((l["total"] or 0) if l["producto_id"] in ids else min(l["extras"] or 0, precio) for l in lineas if l["producto_id"] in ids or (l["personalizacion"] or "").strip()), 2)
+    malla = (con.execute("SELECT precio FROM productos WHERE sku='OPC-MALLA'").fetchone() or [0])[0] or 0
+    return round(sum((l["total"] or 0) if l["producto_id"] in ids else min(l["extras"] or 0, precio) for l in lineas if l["producto_id"] in ids or (l["personalizacion"] or "").strip())
+                 + sum(malla for l in lineas if l["malla"]), 2)
 
 
 def perso_ids(con): return {r[0] for r in con.execute("SELECT id FROM productos WHERE sku='OPC-PERSO'")}
@@ -2848,7 +2850,9 @@ async def crear_orden(request: Request, con=Depends(db)):
         lineas.append((OPC["OPC-PERSO"], 1, (f.get("personalizacion_nombre") or "").strip() or None, None, 0, 0, px, False)); subtotal += px; costo += OPC["OPC-PERSO"]["costo"] or 0
     descuento = float(f.get("descuento") or 0); canal = f.get("canal") or "whatsapp"
     # Cashea: el personalizado no lo financia Cashea, se cobra aparte (pago móvil): no lleva IVA ni comisión (Cristina, 18 nov)
-    perso_aparte = round(sum(OPC["OPC-PERSO"]["precio"] for (p, _c, pe, *_r) in lineas if pe and p["sku"] != "OPC-PERSO") + px, 2) if canal == "cashea" else 0
+    # La malla tampoco se vende por Cashea: se cobra aparte y sin IVA (Cristina, 15 dic)
+    perso_aparte = round(sum(OPC["OPC-PERSO"]["precio"] for (p, _c, pe, *_r) in lineas if pe and p["sku"] != "OPC-PERSO") + px
+                         + sum(OPC["OPC-MALLA"]["precio"] or 0 for (_p, _c, _pe, _co, ma, *_r) in lineas if ma), 2) if canal == "cashea" else 0
     iva = round((subtotal - descuento - perso_aparte) * 0.16, 2) if (canal == "cashea" or f.get("factura") == "1") else 0
     cashea_env = f.get("tipo_entrega") == "nacional" and f.get("modalidad_envio") == CASHEA_ENVIOS
     delivery = 0.0 if cashea_env else float(f.get("delivery") or 0); total = round(subtotal - descuento + iva + delivery, 2)   # Cashea Envíos: el envío es gratis

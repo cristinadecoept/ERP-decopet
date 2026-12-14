@@ -122,6 +122,8 @@ function togDesc(cb){const w=document.getElementById('desc-w'),d=document.getEle
 function persoOk(){const c=document.getElementById('canal');return !c||['whatsapp','instagram','presencial','web','cashea'].includes(c.value);}
 // Cashea: el personalizado se cobra aparte (pago móvil), sin IVA (Cristina, 18 nov)
 function persoAparte(px){let n=0;document.querySelectorAll('#lin .no-linea [name=personalizacion]').forEach(p=>{if(p.type!=='hidden'&&p.value.trim())n++;});return n*OP_PERSO+px;}
+// la malla tampoco se vende por Cashea: se cobra aparte, sin IVA (Cristina, 15 dic)
+function mallasAparte(){let n=0;document.querySelectorAll('#lin .no-linea [name=malla]').forEach(m=>{if(m.value==='1')n++;});return n*OP_MALLA;}
 function togPersoLin(cb){const inp=cb.closest('.perso-lin').querySelector('[name=personalizacion]');inp.hidden=!cb.checked;inp.required=cb.checked;if(cb.checked)inp.focus();else inp.value='';calc();}
 function setColor(b,c){b.parentElement.querySelectorAll('.no-mini').forEach(x=>x.classList.toggle('act',x===b));b.parentElement.querySelector('[name=color]').value=c;
  const d=b.closest('.no-linea'),i=+d.dataset.i,img=d.querySelector('.no-linea-foto'),f=(c==='rosado'&&PFR[i])?PFR[i]:PF[i];if(img&&f)img.src=f;calc();}
@@ -140,14 +142,26 @@ function cashEnv(){const md=document.querySelector('[name=modalidad_envio]');if(
  if(ce){const d=document.getElementById('deliv');if(d&&+d.value){d.value='0';}}calc();}
 function calc(){const nh=document.getElementById('nada-hoy');if(nh)nh.hidden=!nadaHoy();const ld=document.getElementById('l-divisas');if(ld)ld.hidden=!(enDivisas()&&[...document.querySelectorAll('#lin .no-linea')].some(d=>PD[+d.dataset.i]));let s=0;document.querySelectorAll('#lin .no-linea').forEach(d=>{const v=lineaTotal(d);d.querySelector('.lt').innerText='$'+v.toFixed(2);s+=v;});
  const px=+document.getElementById('perso-x').value||0;s+=px;document.getElementById('motivo-w').hidden=!(+document.getElementById('desc').value>0);
- const ds=+document.getElementById('desc').value||0,dl=+document.getElementById('deliv').value||0;const conIva=document.getElementById('canal').value==='cashea'||document.getElementById('factura').value==='1';const pa=document.getElementById('canal').value==='cashea'?persoAparte(px):0,iva=conIva?(s-ds-pa)*0.16:0;
+ const ds=+document.getElementById('desc').value||0,dl=+document.getElementById('deliv').value||0;const conIva=document.getElementById('canal').value==='cashea'||document.getElementById('factura').value==='1';const pa=document.getElementById('canal').value==='cashea'?persoAparte(px)+mallasAparte():0,iva=conIva?(s-ds-pa)*0.16:0;
  document.getElementById('r-iva').hidden=!iva;document.getElementById('r-deliv').hidden=!dl;document.getElementById('r-desc').hidden=!ds;
  document.getElementById('t-sub').innerText='$'+s.toFixed(2);document.getElementById('t-iva').innerText='$'+iva.toFixed(2);document.getElementById('t-deliv').innerText='$'+dl.toFixed(2);document.getElementById('t-desc').innerText='− $'+ds.toFixed(2);
  const [dk,dm]=dpackMonto();document.getElementById('r-dpack').hidden=!dm;document.getElementById('t-dpack').innerText='$'+dm.toFixed(2);document.getElementById('t-dpack-n').innerText='Deliveries próximas entregas ('+dk+')';const pdt=document.getElementById('pack-dv-txt');if(pdt)pdt.innerText=dm?('Se suman $'+dm.toFixed(2)+' al total: '+dk+' × $'+(+document.getElementById('deliv').value||0).toFixed(2)+'. Esas entregas ya no se cobran.'):'';
+ let pr=0;document.querySelectorAll('#lin .no-linea').forEach(d=>{let v=lineaTotal(d);if(d.querySelector('[name=malla]').value==='1')v-=OP_MALLA;const p=d.querySelector('[name=personalizacion]');if(p&&p.type!=='hidden'&&p.value.trim())v-=OP_PERSO;pr+=v;});
+ CASHEA_MONTO=Math.max(pr-ds,0)*1.16;
  const tot=s-ds+iva+dl+dm;document.getElementById('t-tot').innerText='$'+tot.toFixed(2);document.getElementById('t-bs').innerText='≈ Bs '+(tot*TASA).toLocaleString('es-VE',{maximumFractionDigits:0});pagos(tot);}
 function agregarPago(){const d=document.createElement('div');d.className='no-pago';let o='<option value="">forma de pago…</option>';FORMAS.forEach(x=>o+=`<option>${x}</option>`);
  d.innerHTML=`<select name="pago_forma" onchange="calc()">${o}</select><input type="number" step="0.01" name="pago_monto" placeholder="monto pagado" oninput="this.dataset.tocado=1;calc()"><input name="pago_ref" placeholder="referencia"><button type="button" class="no-x-sm" onclick="this.parentElement.remove();calc()">×</button>`;document.getElementById('pagos').appendChild(d);}
-function pagos(tot){TOT=tot;const filas=[...document.querySelectorAll('#pagos .no-pago')];let s=0,efe=0;
+// Cashea: la forma BNC Cashea se pone sola con el monto del producto y su IVA; el delivery, la malla y la personalización
+// no van por Cashea (Cristina, 15 dic). Si se escribe otro monto a mano, se respeta.
+var CASHEA_MONTO=0,FORMA_CASHEA=FORMAS.find(x=>/cashea/i.test(x))||'';
+function pagoCashea(){const es=document.getElementById('canal').value==='cashea';let d=document.querySelector('#pagos .no-pago[data-cash]');
+ if(es&&!d&&FORMA_CASHEA){d=[...document.querySelectorAll('#pagos .no-pago')].find(x=>!x.querySelector('[name=pago_forma]').value&&!x.querySelector('[name=pago_monto]').value);
+  if(!d){agregarPago();d=[...document.querySelectorAll('#pagos .no-pago')].pop();}d.dataset.cash='1';d.querySelector('[name=pago_forma]').value=FORMA_CASHEA;}
+ if(!d)return;const f=d.querySelector('[name=pago_forma]'),m=d.querySelector('[name=pago_monto]');
+ if(!es){if(!m.dataset.tocado&&f.value===FORMA_CASHEA){f.value='';m.value='';}delete d.dataset.cash;return;}
+ if(f.value!==FORMA_CASHEA){delete d.dataset.cash;return;}   // la cambió a mano por otra forma
+ if(!m.dataset.tocado)m.value=CASHEA_MONTO>0.009?CASHEA_MONTO.toFixed(2):'';}
+function pagos(tot){TOT=tot;pagoCashea();const filas=[...document.querySelectorAll('#pagos .no-pago')];let s=0,efe=0;
  // el efectivo se cobra al entregar: su monto se pone solo (lo que falta), salvo que lo hayan escrito a mano
  const esEf=d=>(d.querySelector('[name=pago_forma]').value||'').startsWith('Efectivo');
  const otros=filas.filter(d=>!esEf(d)).reduce((a,d)=>a+(+d.querySelector('[name=pago_monto]').value||0),0);

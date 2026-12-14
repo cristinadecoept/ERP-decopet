@@ -2282,6 +2282,28 @@ def _():
         con.close()
 
 
+@prueba("Cashea con malla: la malla no se vende por Cashea; se cobra aparte, sin IVA ni comisión de Cashea")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono,correo,cedula) VALUES (97,'Mía Malla','Mía','0414-2223355','mia@x.com','V-11222444')")
+        p = con.execute("SELECT id, precio FROM productos WHERE activo=1 AND permite_malla=1 AND precio>0 AND requiere_color=0 LIMIT 1").fetchone()
+        malla = con.execute("SELECT precio FROM productos WHERE sku='OPC-MALLA'").fetchone()[0]
+        con.commit(); con.close()
+        sesion_de(c, "admin")
+        r = c.post("/ordenes/nueva", data={"cliente_id": "97", "canal": "cashea", "producto_id": str(p["id"]), "cantidad": "1", "personalizacion": "", "color": "", "malla": "1",
+                                       "tipo_entrega": "pickup", "pago_forma": [""], "pago_monto": [""], "pago_ref": [""]}, follow_redirects=False)
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        o = con.execute("SELECT * FROM ordenes WHERE cliente_id=97 ORDER BY id DESC").fetchone()
+        assert o, f"no se creó la orden: {r.status_code} {r.text[:300]}"
+        assert abs(o["iva"] - round(p["precio"] * 0.16, 2)) < 0.01, f"el IVA es solo sobre el producto: {o['iva']}"
+        assert abs(o["total"] - round(p["precio"] * 1.16 + malla, 2)) < 0.01, dict(o)
+        r = A.rehacer_totales(con, o, o["id"], 1, 0); o2 = con.execute("SELECT * FROM ordenes WHERE id=?", (o["id"],)).fetchone()
+        assert abs(o2["iva"] - o["iva"]) < 0.01 and abs(o2["total"] - o["total"]) < 0.01, (dict(o2), r)
+        assert "mallasAparte()" in c.get("/ordenes/nueva/panel").text
+        con.close()
+
+
 @prueba("Cumpleaños: si el cliente felicitado compra en los 2 días siguientes sale 'compró' y cuenta en Analítica; después no")
 def _():
     with erp_de_prueba() as c:
@@ -5449,6 +5471,17 @@ def _():
         assert round(s0 - saldo(), 2) == 110, "no se devuelve dos veces"
         assert "Reembolsar" not in c.get(f"/ordenes/{oid}/panel").text
         con.close()
+
+
+@prueba("Orden nueva por Cashea: la forma BNC Cashea se pone sola con el monto del producto (sin delivery, malla ni personalización)")
+def _():
+    with erp_de_prueba() as c:
+        sesion_de(c, "admin"); pan = c.get("/ordenes/nueva/panel").text
+        assert any("cashea" in f.lower() for f in A.FORMAS_COBRO), A.FORMAS_COBRO
+        assert "function pagoCashea()" in pan and "pagoCashea();" in pan
+        js = pan[pan.index("CASHEA_MONTO=Math.max("):].split(";")[0]
+        assert "OP_MALLA" in pan[pan.index("let pr=0;"):pan.index("CASHEA_MONTO=Math.max(")], "la malla no va por Cashea"
+        assert "deliv" not in js and "dl" not in js, "el delivery no va por Cashea"
 
 
 print()
