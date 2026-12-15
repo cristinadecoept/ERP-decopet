@@ -5440,6 +5440,33 @@ def _():
         finally: A.ventas_por_dia = viejo
 
 
+@prueba("Cash flow: la caja de un gasto o un swap se cambia sin borrar la línea; el monto queda igual y el saldo pasa a la otra caja")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        a, b, x = [r["id"] for r in con.execute("SELECT id FROM cuentas WHERE activa=1 ORDER BY id LIMIT 3")]
+        h = datetime.date.today().isoformat()
+        gid = con.execute("INSERT INTO gastos (fecha,descripcion,categoria,monto_usd,moneda,cuenta_id) VALUES (?,'Libreria','Materiales e insumos',2.99,'USD',?)", (h, a)).lastrowid
+        mid = con.execute("INSERT INTO movimientos (fecha,tipo,cuenta_origen_id,cuenta_destino_id,monto_usd,moneda,concepto) VALUES (?,'transferencia',?,?,50,'USD','Swap')", (h, a, b)).lastrowid
+        con.commit()
+        saldo = lambda i: next(s["saldo"] for s in A.saldos(con) if s["id"] == i)
+        sa, sb, sx = saldo(a), saldo(b), saldo(x)
+        sesion_de(c, "taller"); c.post(f"/cashflow/gasto/{gid}/caja", data={"caja_id": str(b)})
+        assert con.execute("SELECT cuenta_id FROM gastos WHERE id=?", (gid,)).fetchone()[0] == a, "solo Cristina"
+        sesion_de(c, "admin")
+        assert f'action="/cashflow/gasto/{gid}/caja"' in c.get("/cashflow").text
+        c.post(f"/cashflow/gasto/{gid}/caja", data={"caja_id": str(b)})
+        g = con.execute("SELECT cuenta_id, monto_usd FROM gastos WHERE id=?", (gid,)).fetchone()
+        assert tuple(g) == (b, 2.99), tuple(g)
+        assert round(saldo(a) - sa, 2) == 2.99 and round(sb - saldo(b), 2) == 2.99, "la salida pasa de una caja a la otra"
+        c.post(f"/cashflow/mov/{mid}/caja", data={"caja_id": str(x), "lado": "origen"})
+        assert tuple(con.execute("SELECT cuenta_origen_id, cuenta_destino_id FROM movimientos WHERE id=?", (mid,)).fetchone()) == (x, b)
+        c.post(f"/cashflow/mov/{mid}/caja", data={"caja_id": str(b), "lado": "origen"})
+        assert con.execute("SELECT cuenta_origen_id FROM movimientos WHERE id=?", (mid,)).fetchone()[0] == x, "un swap no queda de una caja a la misma"
+        assert con.execute("SELECT COUNT(*) FROM gastos WHERE id=?", (gid,)).fetchone()[0] == 1
+        con.close()
+
+
 @prueba("Reembolso: la orden entregada sale de ventas, la plata baja una sola vez en su caja, no es gasto y el despachador cobra igual")
 def _():
     with erp_de_prueba() as c:

@@ -3704,7 +3704,7 @@ def libro_caja(con, caja_id=None, mes=None):
         lineas.append(dict(fecha=g["fecha"], cuando=g["creado_en"] or "", concepto=g["descripcion"] or "Pago",
                            detalle=f"Gasto · {g['categoria']}" + (f" · {g['proveedor']}" if g["proveedor"] else ""),
                            caja=por_id.get(g["cuenta_id"]),   # un gasto en negativo es plata que vuelve (una devolución)
-                           entrada=max(-(g["monto_usd"] or 0), 0), salida=max(g["monto_usd"] or 0, 0), ref=("gasto", g["id"]),
+                           entrada=max(-(g["monto_usd"] or 0), 0), salida=max(g["monto_usd"] or 0, 0), ref=("gasto", g["id"]), lado="gasto",
                            moneda=g["moneda"], real=g["monto_real"]))
     for m in con.execute("SELECT * FROM movimientos"):
         nombre = (m["concepto"] or CONCEPTO.get(m["tipo"], m["tipo"])).split(" · ")[0]; det = m["concepto"] or nombre
@@ -3712,8 +3712,8 @@ def libro_caja(con, caja_id=None, mes=None):
             o, d = por_id.get(m["cuenta_origen_id"]), por_id.get(m["cuenta_destino_id"])
             nombre = "Swap · " + (m["notas"] or "entre cajas")
             det = f"{o['nombre'] if o else '—'} → {d['nombre'] if d else '—'}"
-        if m["cuenta_origen_id"]: lineas.append(dict(fecha=m["fecha"], cuando=m["creado_en"] or "", concepto=nombre, detalle=det, caja=por_id.get(m["cuenta_origen_id"]), entrada=0, salida=m["monto_usd"], ref=("mov", m["id"]), moneda=m["moneda"], real=m["monto_real"]))
-        if m["cuenta_destino_id"]: lineas.append(dict(fecha=m["fecha"], cuando=m["creado_en"] or "", concepto=nombre, detalle=det, caja=por_id.get(m["cuenta_destino_id"]), entrada=m["monto_usd"], salida=0, ref=("mov", m["id"]), moneda=m["moneda"], real=m["monto_real"]))
+        if m["cuenta_origen_id"]: lineas.append(dict(fecha=m["fecha"], cuando=m["creado_en"] or "", concepto=nombre, detalle=det, caja=por_id.get(m["cuenta_origen_id"]), entrada=0, salida=m["monto_usd"], ref=("mov", m["id"]), lado="origen", moneda=m["moneda"], real=m["monto_real"]))
+        if m["cuenta_destino_id"]: lineas.append(dict(fecha=m["fecha"], cuando=m["creado_en"] or "", concepto=nombre, detalle=det, caja=por_id.get(m["cuenta_destino_id"]), entrada=m["monto_usd"], salida=0, ref=("mov", m["id"]), lado="destino", moneda=m["moneda"], real=m["monto_real"]))
     lineas.sort(key=lambda l: (l["fecha"], l.get("cuando") or "", l["ref"][1]))
     saldo = sum(c["saldo_inicial"] for c in cajas.values() if c["activa"])
     for l in lineas:
@@ -4605,6 +4605,22 @@ def cashflow_exportar(request: Request, caja: str = "", mes: str = "", con=Depen
     filas_cajas.append(("", "TOTAL", "", round(sum(c["saldo"] for c in cs), 2)))
     nombre = f"Decopet cash flow{(' ' + mes) if mes else ''}.xlsx"
     return hoja_excel([("Libro de caja", cols_libro, filas), ("Saldo por caja", cols_cajas, filas_cajas)], nombre)
+
+
+@app.post("/cashflow/{tipo}/{lid}/caja")
+def cashflow_caja(request: Request, tipo: str, lid: int, caja_id: int = Form(...), lado: str = Form(""), volver: str = Form(""), con=Depends(db)):
+    """Cambia la caja de una línea escrita a mano, sin borrarla (se anotó en Facebank y era Pago Móvil). El monto no cambia."""
+    if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
+    ir = volver if volver.startswith("/cashflow") else "/cashflow"
+    if not con.execute("SELECT 1 FROM cuentas WHERE id=? AND activa=1", (caja_id,)).fetchone(): return RedirectResponse(ir, status_code=303)
+    if tipo == "gasto":
+        con.execute("UPDATE gastos SET cuenta_id=? WHERE id=?", (caja_id, lid))
+    elif tipo == "mov" and lado in ("origen", "destino"):
+        m = con.execute("SELECT cuenta_origen_id, cuenta_destino_id FROM movimientos WHERE id=?", (lid,)).fetchone()
+        otra = m and (m["cuenta_destino_id"] if lado == "origen" else m["cuenta_origen_id"])
+        if m and otra != caja_id:   # un swap no puede quedar de una caja a la misma
+            con.execute(f"UPDATE movimientos SET cuenta_{lado}_id=? WHERE id=?", (caja_id, lid))
+    con.commit(); return RedirectResponse(ir, status_code=303)
 
 
 @app.post("/cashflow/{tipo}/{lid}/borrar")
