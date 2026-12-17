@@ -2772,6 +2772,23 @@ def _():
         assert 'class="op-dir-t"' not in h, "ya no sale en negrita grande"
         con.close()
 
+@prueba("Operaciones: aunque la orden tenga zona guardada, sale solo la dirección escrita (sin zona en negrita)")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today().isoformat()
+        p = con.execute("SELECT id, nombre, precio, costo FROM productos WHERE tipo='producto' AND categoria NOT IN ('opcion','kit') LIMIT 1").fetchone()
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Con Zona Prueba','Con')").lastrowid
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,fecha_prometida,despachador,direccion,ciudad,zona)
+                             VALUES ('#CZ1',?,'pendiente','pagada',24,0,'delivery',?,'Juan','CC el Parque, piso 3','Caracas','Zonaprueba Grande')""", (cid, hoy)).lastrowid
+        con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,costo,total) VALUES (?,?,?,1,?,?,?)", (oid, p["id"], p["nombre"], p["precio"], p["costo"], p["precio"]))
+        con.commit()
+        sesion_de(c, "admin"); h = c.get("/operaciones").text
+        assert '<div class="mini op-dir" title="CC el Parque, piso 3">' in h
+        celda = re.search(r'<td class="op-donde"[^>]*>(?:(?!</td>).)*CC el Parque(?:(?!</td>).)*</td>', h, re.S).group(0)
+        assert "Zonaprueba Grande" not in celda and "<b>" not in celda, "la zona guardada ya no sale en la dirección"
+        con.close()
+
 @prueba("Cash flow: el detalle de una caja flota sobre la pantalla (no cambia el panel, que al deslizarse lo cerraba)")
 def _():
     css = (A.BASE / "static" / "estilo.css").read_text(); js = (A.BASE / "static" / "controles.js").read_text()
