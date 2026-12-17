@@ -3472,6 +3472,23 @@ def _():
         con.close()
 
 
+@prueba("Mensaje al despachador: un envío a cobro en destino no dice 'Pagado, no cobrar nada' (confunde); los demás pagados sí")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        cid = con.execute("INSERT INTO clientes (nombre_pila,nombre,telefono) VALUES ('Leo','Leo Prueba','04141234567')").lastrowid
+        def orden(num, tipo, mod):
+            return con.execute("""INSERT INTO ordenes (numero,cliente_id,canal,estado,estado_pago,total,tipo_entrega,direccion,ciudad,modalidad_envio)
+                                  VALUES (?,?,'whatsapp','pendiente','pagada',10,?,'Oficina','Maracay',?)""", (num, cid, tipo, mod)).lastrowid
+        destino = orden("#78001", "nacional", "cobro_destino"); decopet = orden("#78002", "nacional", "pagado_decopet"); normal = orden("#78003", "delivery", None)
+        con.commit()
+        for plata in (True, False):
+            res = lambda oid: A.resumen_despacho(A.cargar_orden(con, oid), con_plata=plata)
+            assert "no cobrar nada" not in res(destino)
+            assert "no cobrar nada" in res(decopet) and "no cobrar nada" in res(normal)
+        con.close()
+
+
 @prueba("Entrega de pack por envío nacional: pide agencia y destino, sale igual que un pedido en Operaciones y al entregarla se limpia")
 def _():
     with erp_de_prueba() as c:

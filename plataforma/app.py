@@ -1835,15 +1835,16 @@ def resumen_despacho(o, con_plata=True):
     if o["tipo_entrega"] == "nacional":
         ced = cedula_de_quien_retira(o.get("receptor_nombre"), o.get("receptor_cedula"), o.get("cedula"))
         L.append(f"🪪 C.I. {ced}" if ced else "🪪 Falta la cédula")
+    cobro_destino = o["tipo_entrega"] == "nacional" and o["modalidad_envio"] == "cobro_destino"   # el envío lo paga el cliente en la agencia: "no cobrar nada" confunde
     if not con_plata:   # para quien no ve dinero: qué hacer, sin montos (el despachador ve el suyo en su pantalla)
         if o["estado_pago"] in ("contra_entrega", "abonada", "sin_pago", "rechazado"): L.append("💵 Falta pagar")
-        else: L.append("✅ Pagado, no cobrar nada")
+        elif not cobro_destino: L.append("✅ Pagado, no cobrar nada")
     elif o["estado_pago"] in ("contra_entrega", "abonada", "sin_pago", "rechazado") and o["total"] - o["pagado"] > 0.009:
         c = sqlite3.connect(DB)   # esta función no recibe la conexión (igual que con_global_prepagados)
         try: fp = forma_por_cobrar(c, o["id"]) if o.get("id") else None
         finally: c.close()
         L.append(f"💵 Falta pagar {fmt_usd(o['total'] - o['pagado'])}" + (f" · por {fp}" if fp else ""))
-    else: L.append("✅ Pagado, no cobrar nada")
+    elif not cobro_destino: L.append("✅ Pagado, no cobrar nada")
     if o["notas_entrega"]: L.append(f"📝 {o['notas_entrega']}")
     for n in o.get("notas_cliente") or []:   # lo que siempre hay que saber de este cliente
         if n["mostrar_logistica"] and n["texto"] != o["notas_entrega"]: L.append(f"📌 {n['texto']}")
@@ -1867,7 +1868,7 @@ def resumen_entrega_suelta(o, con_plata=True):
     elif o.get("receptor_nombre"): L.append(f"👤 Recibe {o['receptor_nombre']}" + (f" {o['receptor_telefono']}" if o.get("receptor_telefono") else ""))
     cobra = o.get("monto_contra_entrega") or (o.get("delivery") if o.get("es_prepagado") and o.get("delivery") and not o.get("delivery_pagado") else 0)
     if cobra: L.append(f"💵 Falta pagar {fmt_usd(cobra)}" if con_plata else "💵 Falta pagar")
-    else: L.append("✅ Pagado, no cobrar nada")
+    elif not (o["tipo_entrega"] == "nacional" and o.get("modalidad_envio") == "cobro_destino"): L.append("✅ Pagado, no cobrar nada")
     for t in o.get("tambien_cobrar") or []: L.append(f"💵 Cobrar también {fmt_usd(t['saldo'])} · {t['que']}" if con_plata else f"💵 Cobrar también · {t['que']}")
     if o.get("nota_log"): L.append(f"📌 {o['nota_log']}")
     return "\n".join(L)
