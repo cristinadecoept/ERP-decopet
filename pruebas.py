@@ -2273,6 +2273,38 @@ def _():
         con.close()
 
 
+@prueba("Adelanto de un pago semanal (Víctor): sale hoy de la caja y se descuenta solo del próximo pago; él lo ve en sus pagos")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("DELETE FROM compromisos")
+        con.execute("INSERT INTO usuarios (nombre,usuario,rol,activo,nomina) VALUES ('Vico Prueba','vico','retiros',0,1)")
+        cid = con.execute("""INSERT INTO compromisos (nombre,categoria,subcategoria,proveedor,monto,moneda,frecuencia,dia,activo)
+                             VALUES ('Vico Prueba','Equipo','Pago semanal','Vico Prueba',35,'USD','semanal',4,1)""").lastrowid
+        caja = con.execute("SELECT id FROM cuentas WHERE activa=1 AND moneda='USD' ORDER BY id LIMIT 1").fetchone()[0]
+        hoy = datetime.date.today()
+        prox = hoy + datetime.timedelta(days=(4 - hoy.weekday()) % 7)
+        con.execute("INSERT INTO compromisos_pagos (compromiso_id,vence) VALUES (?,?)", (cid, prox.isoformat()))   # el de esta semana ya se pagó
+        sig = prox + datetime.timedelta(days=7)
+        con.commit()
+        sesion_de(c, "taller"); c.post("/equipo/adelanto-fijo", data={"comp": cid, "monto": "17.5", "cuenta_id": caja}, follow_redirects=False)
+        assert not con.execute("SELECT 1 FROM gastos WHERE adelanto_comp=?", (cid,)).fetchone(), "el taller no"
+        sesion_de(c, "admin")
+        assert 'action="/equipo/adelanto-fijo"' in c.get("/equipo").text
+        c.post("/equipo/adelanto-fijo", data={"comp": cid, "monto": "17.5", "cuenta_id": caja}, follow_redirects=False)
+        g = con.execute("SELECT * FROM gastos WHERE adelanto_comp=?", (cid,)).fetchone()
+        assert g and g["monto_usd"] == 17.5 and g["cuenta_id"] == caja and g["adelanto_vence"] == sig.isoformat(), dict(g) if g else None
+        assert g["fecha"] == hoy.isoformat() and g["proveedor"] == "Vico Prueba", "sale hoy, a su nombre"
+        assert 'adelantaste <span class="dinero">$17.50</span>' in c.get("/equipo").text
+        pend = {p["vence"]: p for p in A.pagos_pendientes(con, 20) if p["id"] == cid}
+        assert pend[sig.isoformat()]["monto"] == 17.5 and pend[sig.isoformat()]["adelanto"] == 17.5, "el próximo pago queda en lo que falta"
+        otra = (sig + datetime.timedelta(days=7)).isoformat()
+        if otra in pend: assert pend[otra]["monto"] == 35, "las otras semanas no cambian"
+        h = A.historial_pagos(con, cid)
+        assert h and h[0]["adelanto"] and h[0]["monto"] == 17.5, "Víctor ve el adelanto en sus pagos"
+        con.close()
+
+
 @prueba("Cashea con personalizado: se puede personalizar; lo personalizado se cobra aparte (pago móvil), sin IVA ni comisión de Cashea")
 def _():
     with erp_de_prueba() as c:

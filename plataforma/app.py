@@ -829,6 +829,7 @@ COLUMNAS = (
     ("compromisos_pagos", "motivo", "TEXT"),
     ("gastos", "cantidad", "REAL"), ("gastos", "compra_grande", "INTEGER NOT NULL DEFAULT 0"),
     ("gastos", "unidad", "TEXT"),
+    ("gastos", "adelanto_comp", "INTEGER"), ("gastos", "adelanto_vence", "TEXT"),   # adelanto de un pago fijo (Víctor): de qué pago y de qué día; se descuenta de ese pago (Cristina, 18 dic)
     ("mov_inventario", "color", "TEXT"),
     ("movimientos", "categoria", "TEXT"), ("movimientos", "comprobante", "TEXT"),
     ("movimientos", "notas", "TEXT"), ("movimientos", "subcategoria", "TEXT"),
@@ -5238,10 +5239,24 @@ def vencimientos(c, desde, hasta):
     return out
 
 
+def adelantos_fijos(con):
+    """Lo adelantado de cada pago fijo, por (pago, día que toca): se descuenta solo de ese pago."""
+    return {(r[0], r[1]): r[2] for r in con.execute("""SELECT adelanto_comp, adelanto_vence, ROUND(SUM(monto_usd),2) FROM gastos
+                                                       WHERE adelanto_comp IS NOT NULL GROUP BY adelanto_comp, adelanto_vence""")}
+
+
+def proximo_pago_fijo(con, c, hoy=None):
+    """El próximo pago de un pago fijo que todavía no se ha hecho (de hoy en adelante)."""
+    hoy = hoy or datetime.date.today()
+    pagados = {r[0] for r in con.execute("SELECT vence FROM compromisos_pagos WHERE compromiso_id=?", (c["id"],))}
+    return next((v for v in vencimientos(c, hoy, hoy + datetime.timedelta(days=70)) if v.isoformat() not in pagados), None)
+
+
 def pagos_pendientes(con, dias_adelante=7):
     """Compromisos vencidos (últimos 30 días) o por vencer en los próximos días, que aún no se han pagado."""
     hoy = datetime.date.today(); out = []
     pagados = {(r[0], r[1]) for r in con.execute("SELECT compromiso_id, vence FROM compromisos_pagos")}
+    adel = adelantos_fijos(con)
     # Un pago sin hacer no caduca: sigue apareciendo hasta que lo pagues o digas que ese mes no tocaba.
     # El único piso es desde cuándo se cuentan los pagos fijos, para no arrastrar cosas de antes.
     # Va aparte del Cash flow (pagos_desde): Cristina quiso los avisos antes de que arranque el libro.
@@ -5255,7 +5270,8 @@ def pagos_pendientes(con, dias_adelante=7):
             gracia = (c["dia"] or 5) - 1 if c["frecuencia"] == "inicio_mes" else 0
             limite = v + datetime.timedelta(days=gracia)
             estado = "proximo" if v > hoy else ("vencido" if hoy > limite else "hoy")
-            out.append({"id": c["id"], "nombre": c["nombre"], "monto": c["monto"], "moneda": c["moneda"], "vence": v.isoformat(), "dias": (v - hoy).days,
+            ya = adel.get((c["id"], v.isoformat()), 0)   # lo que ya se le adelantó de ese pago: queda lo que falta
+            out.append({"id": c["id"], "nombre": c["nombre"], "monto": round(max((c["monto"] or 0) - ya, 0), 2) if ya else c["monto"], "adelanto": ya, "moneda": c["moneda"], "vence": v.isoformat(), "dias": (v - hoy).days,
                         "estado": estado, "limite": limite.isoformat(), "gracia": gracia, "proveedor": c["proveedor"],
                         "cuenta_id": c["cuenta_id"], "categoria": c["categoria"], "subcategoria": c["subcategoria"],
                         "unidad": c["unidad"], "precio_unitario": c["precio_unitario"], "frecuencia": c["frecuencia"]})
@@ -5333,7 +5349,10 @@ def ficha_equipo(con, nombre, hoy):
     for c_ in con.execute("""SELECT * FROM compromisos WHERE activo=1 AND TRIM(COALESCE(proveedor,''))=?
                              ORDER BY frecuencia, nombre""", (nombre,)):
         v = vencimientos(c_, hoy, hoy + datetime.timedelta(days=62))
-        comps.append(dict(c_) | {"prox": v[0].isoformat() if v else None})
+        sig = proximo_pago_fijo(con, c_, hoy) if c_["frecuencia"] == "semanal" else None   # el semanal se puede adelantar
+        ya = adelantos_fijos(con).get((c_["id"], sig.isoformat()), 0) if sig else 0
+        comps.append(dict(c_) | {"prox": v[0].isoformat() if v else None, "sig": sig.isoformat() if sig else None, "adelanto": ya,
+                                 "falta": round(max((c_["monto"] or 0) - ya, 0), 2)})
     quincena = round(mensual / 2, 2) if mensual else None
     diario = round(mensual / 30, 2) if mensual else 0     # el día vale el sueldo del mes entre 30
     # las faltas que se descuentan son solo las del período de la quincena que toca (Cristina, 6 oct): la del 15 cubre
@@ -5384,6 +5403,24 @@ def equipo_pagar(request: Request, nombre: str = Form(...), que: str = Form("Qui
                 ((fecha or "").strip() or datetime.date.today().isoformat(), round(usd, 2), round(usd * tasa, 2) if en_bs else round(usd, 2),
                  "VES" if en_bs else "USD", tasa if en_bs else None, "Equipo", que,
                  f"{que} {nombre}" + (f" · {nota.strip()}" if nota.strip() else ""), nombre, cu["id"], uid_de(request)))
+    con.commit(); return RedirectResponse("/equipo", status_code=303)
+
+
+@app.post("/equipo/adelanto-fijo")
+def equipo_adelanto_fijo(request: Request, comp: int = Form(...), monto: str = Form(""), cuenta_id: str = Form(""), fecha: str = Form(""), con=Depends(db)):
+    """Adelantarle a quien cobra un pago fijo (Víctor, semanal): sale hoy de la caja y se descuenta del próximo pago (Cristina, 18 dic)."""
+    if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
+    c = con.execute("SELECT * FROM compromisos WHERE id=? AND activo=1", (comp,)).fetchone()
+    usd = cifra(monto) if monto else 0
+    cu = con.execute("SELECT * FROM cuentas WHERE id=? AND activa=1", (int(cuenta_id),)).fetchone() if cuenta_id.isdigit() else None
+    v = proximo_pago_fijo(con, c) if c else None
+    if not c or not v or not usd or usd <= 0 or not cu: return RedirectResponse("/equipo", status_code=303)
+    tasa = tasa_hoy(con)["valor"] or 0; en_bs = cu["moneda"] == "VES" and tasa
+    con.execute("""INSERT INTO gastos (fecha, monto_usd, monto_real, moneda, tasa, categoria, subcategoria, descripcion, proveedor,
+                   cuenta_id, usuario_id, adelanto_comp, adelanto_vence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                ((fecha or "").strip() or datetime.date.today().isoformat(), round(usd, 2), round(usd * tasa, 2) if en_bs else round(usd, 2),
+                 "VES" if en_bs else "USD", tasa if en_bs else None, c["categoria"] or "Equipo", c["subcategoria"] or c["nombre"],
+                 f"Adelanto del {DIAS[v.weekday()].lower()} {v.day:02d}/{v.month:02d}", c["proveedor"], cu["id"], uid_de(request), c["id"], v.isoformat()))
     con.commit(); return RedirectResponse("/equipo", status_code=303)
 
 
@@ -8425,14 +8462,17 @@ def historial_pagos(con, cid, n=12):
     """Los últimos pagos de un pago fijo, para que Victor vea qué se le pagó, qué día, a qué hora y por dónde (Cristina, 9 dic).
     La hora es la de cuando se anotó; si se anotó otro día que el del pago, no se pone."""
     out = []
-    for r in con.execute("""SELECT g.fecha, g.monto_usd, cp.pagado_en, cp.vence, cu.nombre caja FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id
-                            LEFT JOIN cuentas cu ON cu.id=g.cuenta_id WHERE cp.compromiso_id=? ORDER BY g.fecha DESC, cp.id DESC LIMIT ?""", (cid, n)):
+    # los adelantos van con la semana del pago del que se descuentan (Cristina, 18 dic)
+    for r in con.execute("""SELECT * FROM (SELECT g.fecha, g.monto_usd, cp.pagado_en, cp.vence, cu.nombre caja, 0 adelanto, g.id gid FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id
+                            LEFT JOIN cuentas cu ON cu.id=g.cuenta_id WHERE cp.compromiso_id=?
+                            UNION ALL SELECT g.fecha, g.monto_usd, NULL, g.adelanto_vence, cu.nombre, 1, g.id FROM gastos g LEFT JOIN cuentas cu ON cu.id=g.cuenta_id
+                            WHERE g.adelanto_comp=?) ORDER BY fecha DESC, gid DESC LIMIT ?""", (cid, cid, n)):
         f = datetime.date.fromisoformat(r["fecha"][:10]); hora = ""
         if (r["pagado_en"] or "")[:10] == r["fecha"][:10] and len(r["pagado_en"]) >= 16:
             hh, mm = int(r["pagado_en"][11:13]), r["pagado_en"][14:16]
             hora = f"{(hh % 12) or 12}:{mm} {'pm' if hh >= 12 else 'am'}"
         v = r["vence"] or r["fecha"]
-        out.append({"monto": r["monto_usd"], "dia": f"{DIAS[f.weekday()].lower()} {f.day:02d}/{f.month:02d}/{f.year}", "hora": hora, "caja": r["caja"],
+        out.append({"adelanto": bool(r["adelanto"]), "monto": r["monto_usd"], "dia": f"{DIAS[f.weekday()].lower()} {f.day:02d}/{f.month:02d}/{f.year}", "hora": hora, "caja": r["caja"],
                     "mes": f"{MESES[int(v[5:7]) - 1].capitalize()} {v[:4]}", "semana": (int(v[8:10]) - 1) // 7 + 1,
                     "dia_corto": f"{DIAS[f.weekday()].lower()} {f.day:02d}/{f.month:02d}"})
     return out
@@ -8452,7 +8492,8 @@ def pagos_victor(con, hoy=None):
         ya = pagado(sem["id"], ult.isoformat())
         estado = "pagado" if ya and (hoy - ult).days <= 2 else ("hoy" if ult == hoy else "proximo")
         prox = ult + datetime.timedelta(days=7) if ult < hoy or ya else ult
-        out["sueldo"] = {"monto": sem["monto"], "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat(),
+        adel = adelantos_fijos(con).get((sem["id"], (ult if estado == "hoy" else prox).isoformat()), 0) if estado != "pagado" else 0
+        out["sueldo"] = {"monto": sem["monto"], "adelanto": adel, "falta": round(max((sem["monto"] or 0) - adel, 0), 2), "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat(),
                          "prox_txt": f"{DIAS[prox.weekday()].lower()} {prox.day:02d}/{prox.month:02d}"}   # sin abreviar (Cristina, 9 dic)
     alq = next((c for c in comps if c["frecuencia"] in ("inicio_mes", "mensual") and "alquiler" in plano(c["nombre"])), None)
     if alq:

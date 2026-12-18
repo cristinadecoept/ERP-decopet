@@ -77,7 +77,7 @@
  <div class="eq-cuerpo">
  <div class="eq-stats">
   {% if p.quincena %}<div class="eq-num"><span class="mini">por quincena</span><b>{{ p.quincena|usd }}</b></div>{% endif %}
-  {% for c in p.comps %}<div class="eq-num"><span class="mini">{{ c.subcategoria or c.nombre }}{{ ' · semanal' if c.frecuencia=='semanal' and 'semanal' not in (c.subcategoria or c.nombre or '')|lower }}</span><b>{{ c.monto|usd }}</b>{% if c.prox %}<span class="mini">{{ c.prox|dia }}{% if c.frecuencia=='inicio_mes' %} · hasta el {{ c.dia or 5 }}{% endif %}</span>{% endif %}</div>{% endfor %}
+  {% for c in p.comps %}<div class="eq-num"><span class="mini">{{ c.subcategoria or c.nombre }}{{ ' · semanal' if c.frecuencia=='semanal' and 'semanal' not in (c.subcategoria or c.nombre or '')|lower }}</span><b>{{ c.monto|usd }}</b>{% if c.sig or c.prox %}<span class="mini">{{ (c.sig or c.prox)|dia }}{% if c.frecuencia=='inicio_mes' %} · hasta el {{ c.dia or 5 }}{% endif %}</span>{% endif %}{% if c.adelanto %}<span class="mini ln-alerta">adelantaste {{ c.adelanto|usd }}</span>{% endif %}</div>{% endfor %}
   <div class="eq-num"><span class="mini">pagado este mes</span><b>{{ p.mes|usd }}</b></div>
   {% if p.debe_adelantos %}<div class="eq-num"><span class="mini">adelantos</span><b class="ln-alerta">−{{ p.debe_adelantos|usd }}</b></div>{% endif %}
   {% if p.descuento %}<div class="eq-num"><span class="mini">{{ p.faltas|length }} falta{{ 's' if p.faltas|length != 1 }}</span><b class="ln-alerta">−{{ p.descuento|usd }}</b></div>{% endif %}
@@ -107,7 +107,16 @@
   <input type="date" name="fecha" value="{{ hoy_iso }}" max="{{ hoy_iso }}">
   <input name="nota" placeholder="por qué (opcional)">
   <button class="btn chico">Anotar</button></form></details>
- </div>{% else %}<div class="mini eq-nota">Se le paga desde <a href="/finanzas/recurrentes">Pagos recurrentes</a>.</div>{% endif %}
+ </div>{% else %}{% for c in p.comps if c.sig %}<div class="eq-acc">
+ <details class="eq-d"><summary class="btn sec chico">Adelanto</summary>
+ <form method="post" action="/equipo/adelanto-fijo" class="fal-f">
+  <input type="hidden" name="comp" value="{{ c.id }}">
+  <span class="cf-in"><span class="mini">$</span><input name="monto" inputmode="decimal" required style="width:100px" placeholder="{{ '%.2f'|format(c.falta) }}"></span>
+  <select name="cuenta_id" required><option value="">¿De qué caja?</option>{% for cu in CUENTAS %}<option value="{{ cu.id }}">{{ cu.nombre|caja }}</option>{% endfor %}</select>
+  <input type="date" name="fecha" value="{{ hoy_iso }}" max="{{ hoy_iso }}">
+  <button class="btn chico">Adelantar</button></form>
+ <div class="mini" style="margin-top:6px">Se descuenta del pago del {{ c.sig|dia }}.</div></details>
+ </div>{% endfor %}<div class="mini eq-nota">Se le paga desde <a href="/finanzas/recurrentes">Pagos recurrentes</a>.</div>{% endif %}
  {% if p.pagos %}<table data-cols="Fecha:15|Qué:45|De qué caja:22|Monto:18" class="lineas eq-t"><tr><th>Fecha</th><th>Qué</th><th>De qué caja</th><th class="num">Monto</th></tr>
  {% for g in p.pagos[:12] %}<tr>
   <td class="mono">{{ g.fecha|dia }}
