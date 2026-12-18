@@ -2258,6 +2258,21 @@ def _():
         con.close()
 
 
+@prueba("Cashea Envíos: si la orden no tiene ciudad (se pasó a envío después), el despachador ve la ciudad de la ficha del cliente")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        d = A.DESPACHADORES[0]
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono,ciudad) VALUES ('Ana Sinciudad','Ana','04141112200','Valencia')").lastrowid
+        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,monto,pedidos) VALUES (date('now'),?,'MRW',5,1)", (d,)).lastrowid
+        con.execute("""INSERT INTO ordenes (numero,cliente_id,canal,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,modalidad_envio,viaje_id,despachador)
+                       VALUES ('#7901',?,'cashea','pendiente','pagada',98,0,'nacional','MRW','cashea_envios',?,?)""", (cid, v, d))
+        con.commit()
+        sesion_de(c, "despachador"); h = c.get("/mis-entregas").text
+        assert "#7901" in h and "<dt>Ciudad</dt><dd>Valencia</dd>" in h, re.findall(r"<dt>Ciudad</dt><dd>[^<]*</dd>", h)
+        con.close()
+
+
 @prueba("Cashea con personalizado: se puede personalizar; lo personalizado se cobra aparte (pago móvil), sin IVA ni comisión de Cashea")
 def _():
     with erp_de_prueba() as c:
