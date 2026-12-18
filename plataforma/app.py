@@ -4210,7 +4210,8 @@ async def gasto_crear(request: Request, con=Depends(db)):
 @app.post("/finanzas/gastos/{gid}/borrar")
 def gasto_borrar(request: Request, gid: int, con=Depends(db)):
     if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
-    g = con.execute("SELECT fecha FROM gastos WHERE id=?", (gid,)).fetchone(); con.execute("DELETE FROM gastos WHERE id=?", (gid,)); con.commit()
+    g = con.execute("SELECT fecha, categoria, subcategoria, proveedor FROM gastos WHERE id=?", (gid,)).fetchone(); con.execute("DELETE FROM gastos WHERE id=?", (gid,)); con.commit()
+    if g and g["categoria"] == "Despachadores" and g["subcategoria"] == "Adelanto" and g["proveedor"]: deshacer_adelanto(con, g["proveedor"].strip())
     return RedirectResponse(f"/finanzas/gastos?mes={g['fecha'][:7] if g else ''}", status_code=303)
 
 
@@ -4636,7 +4637,10 @@ def cashflow_borrar(request: Request, tipo: str, lid: int, con=Depends(db)):
             con.execute("DELETE FROM abonos_produccion WHERE gasto_id=?", (lid,))
             con.execute("UPDATE produccion SET pagado=0 WHERE id=?", (ab["produccion_id"],))
         con.execute("DELETE FROM compromisos_pagos WHERE gasto_id=?", (lid,))   # vuelve a aparecer como pendiente
+        g = con.execute("SELECT categoria, subcategoria, proveedor FROM gastos WHERE id=?", (lid,)).fetchone()
         con.execute("DELETE FROM gastos WHERE id=?", (lid,))
+        if g and g["categoria"] == "Despachadores" and g["subcategoria"] == "Adelanto" and g["proveedor"]:
+            deshacer_adelanto(con, g["proveedor"].strip())   # lo que se pagó con ese adelanto vuelve a quedar por pagar
     elif tipo == "mov":
         con.execute("DELETE FROM movimientos WHERE id=?", (lid,))
     con.commit(); return RedirectResponse("/cashflow", status_code=303)
@@ -7709,6 +7713,24 @@ def saldar_con_adelanto(con, nombre):
         ids = [c[1] for c in van if c[0] == t]
         if ids: con.execute(f"UPDATE {tabla} SET {campo}=? WHERE id IN ({','.join('?' * len(ids))})", (pid, *ids))
     con.commit()
+
+
+def deshacer_adelanto(con, nombre):
+    """Se borró un adelanto (desde el Cash flow o Gastos): lo que se había pagado con él vuelve a quedar por pagar
+    (Cristina, 18 dic: borró el adelanto de Ingrid y sus 19 entregas siguieron como pagadas). Se deshacen los
+    'Saldado con el adelanto' más nuevos hasta que lo usado no pase de lo adelantado; lo que sobre se vuelve a repartir."""
+    lista, _ = adelanto_despachador(con, nombre)
+    dado = sum(a["monto_usd"] or 0 for a in lista)
+    usado = con.execute("SELECT COALESCE(SUM(adelanto_usado),0) FROM pagos_despachador WHERE despachador=?", (nombre,)).fetchone()[0]
+    for p in con.execute("""SELECT id, adelanto_usado FROM pagos_despachador WHERE despachador=? AND nota='Saldado con el adelanto'
+                            ORDER BY fecha DESC, id DESC""", (nombre,)).fetchall():
+        if usado <= dado + 0.009: break
+        con.execute("UPDATE ordenes SET despachador_pagado=0, despachador_pago_id=NULL WHERE despachador_pago_id=?", (p["id"],))
+        con.execute("UPDATE viajes_agencia SET pagado=0, pago_id=NULL WHERE pago_id=?", (p["id"],))
+        con.execute("UPDATE viajes_despachador SET pagado=0, pago_id=NULL WHERE pago_id=?", (p["id"],))
+        con.execute("DELETE FROM pagos_despachador WHERE id=?", (p["id"],))
+        usado -= p["adelanto_usado"] or 0
+    con.commit(); saldar_con_adelanto(con, nombre)
 
 
 def corte_despachador(con, nombre, adelantos):

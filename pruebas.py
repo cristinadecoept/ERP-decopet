@@ -2305,6 +2305,40 @@ def _():
         con.close()
 
 
+@prueba("Adelanto a un despachador: si se borra (Cash flow o Gastos), lo que se pagó con él vuelve a quedar por pagar")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        d = A.DESPACHADORES[0]; caja = con.execute("SELECT id FROM cuentas WHERE activa=1 ORDER BY id LIMIT 1").fetchone()[0]
+        con.execute("UPDATE ordenes SET despachador_pagado=1 WHERE despachador=?", (d,))
+        for t_ in ("viajes_agencia", "viajes_despachador"): con.execute(f"UPDATE {t_} SET pagado=1 WHERE despachador=?", (d,))
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Ade Prueba','Ade')").lastrowid
+        ords = [con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,delivery,fecha_entrega)
+                               VALUES (?,?,'entregada','pagada',30,0,'delivery',?,5,?)""", (f"#AD{i}", cid, d, f"2026-12-0{i+1}")).lastrowid for i in range(3)]
+        def adelanto(m):
+            gid = con.execute("""INSERT INTO gastos (fecha,monto_usd,monto_real,moneda,categoria,subcategoria,descripcion,proveedor,cuenta_id)
+                                 VALUES (date('now'),?,?,'USD','Despachadores','Adelanto','Adelanto',?,?)""", (m, m, d, caja)).lastrowid
+            con.commit(); A.saldar_con_adelanto(con, d); return gid
+        pagadas = lambda: [con.execute("SELECT despachador_pagado FROM ordenes WHERE id=?", (o,)).fetchone()[0] for o in ords]
+        g1 = adelanto(10)
+        assert pagadas() == [1, 1, 0], "el adelanto pagó las 2 más viejas"
+        sesion_de(c, "admin"); c.post(f"/cashflow/gasto/{g1}/borrar", follow_redirects=False)
+        assert pagadas() == [0, 0, 0], "al borrarlo vuelven a quedar por pagar"
+        assert not con.execute("SELECT 1 FROM pagos_despachador WHERE despachador=? AND nota='Saldado con el adelanto' AND adelanto_usado>0 AND id IN (SELECT despachador_pago_id FROM ordenes WHERE id IN (?,?,?))", (d, *ords)).fetchone()
+        g2 = adelanto(5); g3 = adelanto(5)
+        assert pagadas() == [1, 1, 0]
+        c.post(f"/finanzas/gastos/{g3}/borrar", follow_redirects=False)
+        assert pagadas() == [1, 0, 0], "desde Gastos también; lo que cubre el otro adelanto sigue pagado"
+        # el arreglo de Ingrid (migración 033): su pago de $79 con el adelanto borrado se deshace
+        con.execute("INSERT INTO pagos_despachador (id,despachador,fecha,monto,entregas,nota,adelanto_usado) VALUES (34,'Ingrid','2026-12-18',79,1,'Saldado con el adelanto',79)")
+        o = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,despachador,delivery,despachador_pagado,despachador_pago_id)
+                           VALUES ('#IN1',?,'entregada','pagada',30,0,'delivery','Ingrid',5,1,34)""", (cid,)).lastrowid
+        con.executescript((A.BASE / "migraciones" / "033_ingrid_adelanto_borrado.sql").read_text())
+        assert con.execute("SELECT despachador_pagado, despachador_pago_id FROM ordenes WHERE id=?", (o,)).fetchone()[:] == (0, None)
+        assert not con.execute("SELECT 1 FROM pagos_despachador WHERE id=34").fetchone()
+        con.close()
+
+
 @prueba("Cashea con personalizado: se puede personalizar; lo personalizado se cobra aparte (pago móvil), sin IVA ni comisión de Cashea")
 def _():
     with erp_de_prueba() as c:
