@@ -3489,6 +3489,26 @@ def _():
         con.close()
 
 
+@prueba("Razas: la misma raza escrita de dos formas queda en una sola; Mestiza, 'fra' y 'Pendiente' no se tocan; la lista no repite")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB)
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Razas Prueba','Razas')").lastrowid
+        antes = ["Bulldog Frances", "Bulldog Francés", "maltes ", "Bichón", "Bullterrier", "Pastor belga", "Belga Malinois", "Golden Doodle MINI",
+                 "Salchicha / Dachshund", "Caniche", "Mestizo pequeno", "Jack Russel", "Bassett Hound", "American Stanford Terrier", "Pekines", "Braco Aleman",
+                 "Mestiza", "fra", "Pendiente"]
+        ids = [con.execute("INSERT INTO mascotas (cliente_id,nombre,raza) VALUES (?,?,?)", (cid, f"P{i}", r)).lastrowid for i, r in enumerate(antes)]
+        con.executescript((A.BASE / "migraciones" / "032_razas_unificadas.sql").read_text())
+        despues = [con.execute("SELECT raza FROM mascotas WHERE id=?", (i,)).fetchone()[0] for i in ids]
+        assert despues == ["Bulldog Francés", "Bulldog Francés", "Maltés", "Bichón Frisé", "Bull Terrier", "Pastor Belga", "Pastor Malinois", "Goldendoodle",
+                           "Salchicha", "Poodle", "Mestizo pequeño", "Jack Russell", "Basset Hound", "American Staffordshire Terrier", "Pequinés", "Braco Alemán",
+                           "Mestiza", "fra", "Pendiente"], despues
+        lista = A.razas_lista(con)
+        for r in ("Salchicha", "Poodle", "Cocker"): assert lista.count(r) == 1, r
+        assert not {"Salchicha / Dachshund", "Caniche / Poodle", "Cocker Spaniel"} & set(A.RAZAS), "la lista fija usa los nombres que se usan"
+        con.close()
+
+
 @prueba("Entrega de pack por envío nacional: pide agencia y destino, sale igual que un pedido en Operaciones y al entregarla se limpia")
 def _():
     with erp_de_prueba() as c:
