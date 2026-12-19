@@ -2339,6 +2339,37 @@ def _():
         con.close()
 
 
+@prueba("Orden ya creada: el repuesto pagado se puede pasar a 'se entrega después' (Repuestos prepagados) sin cobrarlo otra vez")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Lilis Prueba','Lilis','04141110000')").lastrowid
+        p = con.execute("SELECT id, nombre, precio FROM productos WHERE sku='REP-G'").fetchone()
+        v = con.execute("INSERT INTO viajes_agencia (fecha,despachador,agencia,monto,pedidos) VALUES (date('now'),'Ingrid','MRW',0,1)").lastrowid
+        oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,total,origen_excel,tipo_entrega,agencia,modalidad_envio,fecha_prometida,viaje_id)
+                             VALUES ('#RP1',?,'pendiente','pagada',24,0,'nacional','MRW','cobro_destino',date('now'),?)""", (cid, v)).lastrowid
+        lid = con.execute("INSERT INTO orden_lineas (orden_id,producto_id,nombre,cantidad,precio,total) VALUES (?,?,?,1,24,24)", (oid, p["id"], p["nombre"])).lastrowid
+        con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,estado) VALUES (?,'Pago Móvil VES',24,'confirmado')", (oid,))
+        con.commit()
+        hay = lambda: con.execute("SELECT 1 FROM ordenes o WHERE o.id=? AND " + A.HAY_QUE_ENTREGAR(), (oid,)).fetchone()
+        assert hay()
+        sesion_de(c, "admin")
+        assert f'action="/ordenes/{oid}/linea/{lid}/despues"' in c.get(f"/ordenes/{oid}/panel").text
+        sesion_de(c, "taller"); c.post(f"/ordenes/{oid}/linea/{lid}/despues", follow_redirects=False)
+        assert not con.execute("SELECT 1 FROM repuestos_prepagados WHERE linea_id=?", (lid,)).fetchone(), "el taller no"
+        sesion_de(c, "admin")
+        for _ in range(2): c.post(f"/ordenes/{oid}/linea/{lid}/despues", follow_redirects=False)
+        r = con.execute("SELECT * FROM repuestos_prepagados WHERE linea_id=?", (lid,)).fetchall()
+        assert len(r) == 1 and r[0]["cliente_id"] == cid and r[0]["orden_id"] == oid and r[0]["tamano"] == "Grande", "uno solo, aunque se toque dos veces"
+        assert not hay(), "ya no sale para entregar hoy"
+        o = con.execute("SELECT * FROM ordenes WHERE id=?", (oid,)).fetchone()
+        assert o["viaje_id"] is None and o["total"] == 24, "sale del viaje a la agencia; la orden y su pago quedan igual"
+        assert con.execute("SELECT COUNT(*) FROM pagos WHERE orden_id=?", (oid,)).fetchone()[0] == 1
+        assert "se entrega después · en Repuestos prepagados" in c.get(f"/ordenes/{oid}/panel").text
+        assert "Lilis Prueba" in c.get("/prepagados?ver=sin_programar").text
+        con.close()
+
+
 @prueba("Cashea con personalizado: se puede personalizar; lo personalizado se cobra aparte (pago móvil), sin IVA ni comisión de Cashea")
 def _():
     with erp_de_prueba() as c:

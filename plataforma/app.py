@@ -1740,7 +1740,8 @@ def cargar_orden(con, oid):
     o = dict(o); o["alertas"] = alertas(o); o["coordinada"] = coordinada(o)
     o["lineas"] = con.execute("""SELECT l.*, k.id pack_id, k.unidades pack_unidades, k.entregadas_inicio pack_hoy,
                                  k.deliveries_prepagados pack_dprep, k.tarifa_prepagada pack_tarifa,
-                                 k.unidades - k.entregadas_inicio - (SELECT COUNT(*) FROM entregas_repuesto e WHERE e.pack_id=k.id) pack_futuras FROM orden_lineas l
+                                 k.unidades - k.entregadas_inicio - (SELECT COUNT(*) FROM entregas_repuesto e WHERE e.pack_id=k.id) pack_futuras,
+                                 (SELECT sku FROM productos px WHERE px.id=l.producto_id) sku_l, (SELECT COUNT(*) FROM repuestos_prepagados rp WHERE rp.linea_id=l.id) prepagadas FROM orden_lineas l
                                  LEFT JOIN packs k ON k.orden_id=l.orden_id AND k.producto_id=l.producto_id WHERE l.orden_id=?""", (oid,)).fetchall()
     o["pagos"] = con.execute("SELECT p.*, u.nombre confirmado_por_nombre FROM pagos p LEFT JOIN usuarios u ON u.id=p.confirmado_por WHERE orden_id=? ORDER BY id", (oid,)).fetchall()
     o["pagado"] = sum(p["monto_usd"] for p in o["pagos"] if p["estado"] == "confirmado")
@@ -7939,6 +7940,27 @@ def mis_entregas(request: Request, con=Depends(db)):
                   ganado_mes=round(sum(h["pago"] for h in hist if h["estado"] == "entregada" and (h["fecha"] or "")[:7] == mes), 2),
                   ganado_todo=round(sum(h["pago"] for h in hist if h["estado"] == "entregada"), 2),
                   n_entregadas=sum(1 for h in hist_todo if h["estado"] == "entregada" and not (h["quien"] or "").startswith("Viaje a ")))   # un viaje a la agencia no es una entrega
+
+
+@app.post("/ordenes/{oid}/linea/{lid}/despues")
+def linea_para_despues(request: Request, oid: int, lid: int, con=Depends(db)):
+    """El cliente pagó el repuesto pero lo quiere después y no se marcó al crear la orden (Cristina, 19 dic):
+    pasa a Repuestos prepagados, igual que con la casilla 'Lo deja pagado · se entrega después'. No se cobra otra vez."""
+    if "coordinar" not in PERMISOS[rol_de(request)]: return volver(oid, request)
+    o = con.execute("SELECT * FROM ordenes WHERE id=?", (oid,)).fetchone()
+    l = con.execute("""SELECT l.*, p.sku FROM orden_lineas l JOIN productos p ON p.id=l.producto_id WHERE l.id=? AND l.orden_id=? AND l.extra_en IS NULL
+                       AND NOT EXISTS (SELECT 1 FROM repuestos_prepagados r WHERE r.linea_id=l.id)""", (lid, oid)).fetchone()
+    if o and l and o["estado"] == "pendiente" and (l["sku"] or "").startswith("REP-"):
+        pagado = (o["creado_en"] or "")[:10] or datetime.date.today().isoformat()   # se pagó con la orden
+        for _ in range(int(l["cantidad"] or 1)):
+            con.execute("INSERT INTO repuestos_prepagados (cliente_id,orden_id,linea_id,producto_id,tamano,pagado_en,usuario_id) VALUES (?,?,?,?,?,?,?)",
+                        (o["cliente_id"], oid, lid, l["producto_id"], "Grande" if l["sku"] == "REP-G" else "Mediano", pagado, uid_de(request)))
+        registrar(con, oid, uid_de(request), "entrega", f"{l['nombre']}: lo dejó pagado y se entrega después (pasa a Repuestos prepagados)")
+        if not con.execute("SELECT 1 FROM ordenes o WHERE o.id=? AND " + HAY_QUE_ENTREGAR(), (oid,)).fetchone():
+            con.execute("UPDATE ordenes SET viaje_id=NULL WHERE id=?", (oid,))   # ya no va en el viaje a la agencia
+            pasar_entrega_a_prepagado(con, oid, uid_de(request))
+        con.commit()
+    return volver(oid, request)
 
 
 @app.post("/ordenes/{oid}/pack/{kid}/hoy")
