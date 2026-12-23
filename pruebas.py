@@ -2305,6 +2305,40 @@ def _():
         con.close()
 
 
+@prueba("Adelanto del alquiler (Víctor): se descuenta del alquiler y no del semanal, y él solo puede cobrar lo que falta")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("DELETE FROM compromisos")
+        con.execute("INSERT INTO usuarios (nombre,usuario,rol,activo,nomina) VALUES ('Víctor','vic','ninguno',0,1)")
+        nuevo = lambda n, cat, sub, m, fr, dia: con.execute("""INSERT INTO compromisos (nombre,categoria,subcategoria,proveedor,monto,moneda,frecuencia,dia,activo)
+                             VALUES (?,?,?,'Víctor',?,'USD',?,?,1)""", (n, cat, sub, m, fr, dia)).lastrowid
+        sem = nuevo("Víctor", "Equipo", "Pago semanal", 35, "semanal", 4); alq = nuevo("Alquiler Víctor", "Servicios", "Alquiler Víctor", 100, "inicio_mes", 31)
+        caja = con.execute("SELECT id FROM cuentas WHERE activa=1 AND moneda='USD' ORDER BY id LIMIT 1").fetchone()[0]
+        hoy = datetime.date.today(); ini = hoy.replace(day=1); con.commit()
+        fila = con.execute("SELECT * FROM compromisos WHERE id=?", (alq,)).fetchone()
+        assert A.proximo_pago_fijo(con, fila, hoy) == ini, "si el de este mes no se ha pagado, es ese"
+        sesion_de(c, "admin"); h = c.get("/equipo").text
+        assert "Adelanto · alquiler<" in h and "Adelanto · pago semanal<" in h
+        c.post("/equipo/adelanto-fijo", data={"comp": alq, "monto": "25", "cuenta_id": caja}, follow_redirects=False)
+        g = con.execute("SELECT * FROM gastos WHERE adelanto_comp=?", (alq,)).fetchone()
+        assert g["monto_usd"] == 25 and g["adelanto_vence"] == ini.isoformat() and g["descripcion"] == f"Adelanto de {A.MESES[hoy.month - 1].lower()}", dict(g)
+        pend = [p for p in A.pagos_pendientes(con, 20)]
+        assert next(p for p in pend if p["id"] == alq and p["vence"] == ini.isoformat())["monto"] == 75
+        assert all(p["monto"] == 35 for p in pend if p["id"] == sem), "el semanal queda igual"
+        a = A.pagos_victor(con)["alquiler"]
+        assert a["estado"] == "elegir" and a["falta"] == 75 and a["adelanto"] == 25, a
+        if not con.execute("SELECT 1 FROM cuentas WHERE activa=1 AND nombre LIKE 'Zelle%'").fetchone(): con.execute("INSERT INTO cuentas (nombre,moneda,activa) VALUES ('Zelle prueba','USD',1)"); con.commit()
+        c.post("/retiros/pagos/alquiler", data={"forma": "zelle"}, follow_redirects=False)
+        z = con.execute("SELECT g.monto_usd FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id WHERE cp.compromiso_id=?", (alq,)).fetchone()
+        assert z and z[0] == 75, "por Zelle cobra solo lo que falta, no los $100"
+        c.post("/equipo/adelanto-fijo", data={"comp": alq, "monto": "10", "cuenta_id": caja}, follow_redirects=False)
+        sig = (ini + datetime.timedelta(days=32)).replace(day=1).isoformat()
+        assert con.execute("SELECT adelanto_vence FROM gastos WHERE adelanto_comp=? ORDER BY id DESC", (alq,)).fetchone()[0] == sig, "ya cobrado este mes: va al que viene"
+        assert A.pagos_victor(con)["alquiler"]["adelanto"] == 10 and "Te lo adelantaron el" in c.get("/retiros/pagos").text
+        con.close()
+
+
 @prueba("Adelanto a un despachador: si se borra (Cash flow o Gastos), lo que se pagó con él vuelve a quedar por pagar")
 def _():
     with erp_de_prueba() as c:

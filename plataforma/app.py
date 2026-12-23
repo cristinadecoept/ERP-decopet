@@ -5254,7 +5254,8 @@ def proximo_pago_fijo(con, c, hoy=None):
     """El próximo pago de un pago fijo que todavía no se ha hecho (de hoy en adelante)."""
     hoy = hoy or datetime.date.today()
     pagados = {r[0] for r in con.execute("SELECT vence FROM compromisos_pagos WHERE compromiso_id=?", (c["id"],))}
-    return next((v for v in vencimientos(c, hoy, hoy + datetime.timedelta(days=70)) if v.isoformat() not in pagados), None)
+    desde = hoy if c["frecuencia"] == "semanal" else hoy.replace(day=1)   # el alquiler se paga del 1 al 5: el día 3, el que falta es el de este mes
+    return next((v for v in vencimientos(c, desde, hoy + datetime.timedelta(days=70)) if v.isoformat() not in pagados), None)
 
 
 def pagos_pendientes(con, dias_adelante=7):
@@ -5354,7 +5355,7 @@ def ficha_equipo(con, nombre, hoy):
     for c_ in con.execute("""SELECT * FROM compromisos WHERE activo=1 AND TRIM(COALESCE(proveedor,''))=?
                              ORDER BY frecuencia, nombre""", (nombre,)):
         v = vencimientos(c_, hoy, hoy + datetime.timedelta(days=62))
-        sig = proximo_pago_fijo(con, c_, hoy) if c_["frecuencia"] == "semanal" else None   # el semanal se puede adelantar
+        sig = proximo_pago_fijo(con, c_, hoy) if c_["frecuencia"] in ("semanal", "inicio_mes", "mensual") and c_["moneda"] != "VES" else None   # el semanal y el alquiler se pueden adelantar
         ya = adelantos_fijos(con).get((c_["id"], sig.isoformat()), 0) if sig else 0
         comps.append(dict(c_) | {"prox": v[0].isoformat() if v else None, "sig": sig.isoformat() if sig else None, "adelanto": ya,
                                  "falta": round(max((c_["monto"] or 0) - ya, 0), 2)})
@@ -5413,7 +5414,7 @@ def equipo_pagar(request: Request, nombre: str = Form(...), que: str = Form("Qui
 
 @app.post("/equipo/adelanto-fijo")
 def equipo_adelanto_fijo(request: Request, comp: int = Form(...), monto: str = Form(""), cuenta_id: str = Form(""), fecha: str = Form(""), con=Depends(db)):
-    """Adelantarle a quien cobra un pago fijo (Víctor, semanal): sale hoy de la caja y se descuenta del próximo pago (Cristina, 18 dic)."""
+    """Adelantarle a quien cobra un pago fijo (Víctor, el semanal o el alquiler): sale hoy de la caja y se descuenta del próximo pago (Cristina, 18 y 23 dic)."""
     if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
     c = con.execute("SELECT * FROM compromisos WHERE id=? AND activo=1", (comp,)).fetchone()
     usd = cifra(monto) if monto else 0
@@ -5425,7 +5426,7 @@ def equipo_adelanto_fijo(request: Request, comp: int = Form(...), monto: str = F
                    cuenta_id, usuario_id, adelanto_comp, adelanto_vence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 ((fecha or "").strip() or datetime.date.today().isoformat(), round(usd, 2), round(usd * tasa, 2) if en_bs else round(usd, 2),
                  "VES" if en_bs else "USD", tasa if en_bs else None, c["categoria"] or "Equipo", c["subcategoria"] or c["nombre"],
-                 f"Adelanto del {DIAS[v.weekday()].lower()} {v.day:02d}/{v.month:02d}", c["proveedor"], cu["id"], uid_de(request), c["id"], v.isoformat()))
+                 f"Adelanto del {DIAS[v.weekday()].lower()} {v.day:02d}/{v.month:02d}" if c["frecuencia"] == "semanal" else f"Adelanto de {MESES[v.month - 1].lower()}", c["proveedor"], cu["id"], uid_de(request), c["id"], v.isoformat()))
     con.commit(); return RedirectResponse("/equipo", status_code=303)
 
 
@@ -8545,13 +8546,17 @@ def pagos_victor(con, hoy=None):
         v = vencimientos(alq, ini, fin); v = (v[0] if v else ini).isoformat()
         ya = pagado(alq["id"], v)
         av = con.execute("SELECT * FROM cobros_avisos WHERE compromiso_id=? AND vence=?", (alq["id"], v)).fetchone()
-        tasa = tasa_hoy(con)["valor"] or 0
-        out["alquiler"] = {"id": alq["id"], "vence": v, "monto": alq["monto"], "bs": round((alq["monto"] or 0) * tasa, 2) if tasa else None,
-                           "estado": "cobrado" if ya else ("esperando" if av and av["forma"] == "pago_movil" else
+        tasa = tasa_hoy(con)["valor"] or 0; adel = adelantos_fijos(con)
+        lo_que_falta = lambda dia: round(max((alq["monto"] or 0) - adel.get((alq["id"], dia), 0), 0), 2)
+        falta = lo_que_falta(v)   # lo que ya se le adelantó de este mes no se vuelve a cobrar
+        out["alquiler"] = {"id": alq["id"], "vence": v, "monto": alq["monto"], "falta": falta, "bs": round(falta * tasa, 2) if tasa else None,
+                           "estado": "cobrado" if ya else "proximo" if not falta else ("esperando" if av and av["forma"] == "pago_movil" else
                                      # se cobra en los primeros días del mes (Cristina, 9 dic: del 1 al 5); fuera de eso no sale el botón
                                      "elegir" if hoy.day <= (alq["dia"] or 5) else "proximo"),
                            "caja": (ya["caja"] if ya else None), "mes": MESES[hoy.month - 1], "hasta": alq["dia"] or 5,
                            "mes_sig": MESES[hoy.month % 12]}
+        a = out["alquiler"]; dia = v if a["estado"] in ("elegir", "esperando") else (fin + datetime.timedelta(days=1)).isoformat()
+        a["adelanto"] = adel.get((alq["id"], dia), 0)
     for k, c_ in (("sueldo", sem), ("alquiler", alq)):
         if out[k]: out[k]["hist"] = historial_pagos(con, c_["id"])
     return out
@@ -8592,11 +8597,11 @@ def retiros_cobrar_alquiler(request: Request, forma: str = Form(""), con=Depends
         c = con.execute("SELECT * FROM compromisos WHERE id=?", (a["id"],)).fetchone()
         cur = con.execute("""INSERT INTO gastos (fecha, monto_usd, monto_real, moneda, categoria, subcategoria, descripcion, proveedor, cuenta_id, recurrente, usuario_id)
                              VALUES (?,?,?,'USD',?,?,?,?,?,1,?)""",
-                          (datetime.date.today().isoformat(), a["monto"], a["monto"], c["categoria"] or "Otros gastos", c["subcategoria"],
+                          (datetime.date.today().isoformat(), a["falta"], a["falta"], c["categoria"] or "Otros gastos", c["subcategoria"],
                            c["nombre"] + " · lo cobró por Zelle", c["proveedor"], caja["id"], uid))
         con.execute("INSERT OR IGNORE INTO compromisos_pagos (compromiso_id, vence, gasto_id) VALUES (?,?,?)", (a["id"], a["vence"], cur.lastrowid))
     con.execute("INSERT OR REPLACE INTO cobros_avisos (compromiso_id, vence, forma, monto_usd, usuario_id) VALUES (?,?,?,?,?)",
-                (a["id"], a["vence"], forma, a["monto"], uid))
+                (a["id"], a["vence"], forma, a["falta"], uid))
     con.commit()
     return RedirectResponse("/retiros/pagos?ok=" + forma, status_code=303)
 

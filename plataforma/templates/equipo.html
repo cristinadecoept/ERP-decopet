@@ -107,16 +107,16 @@
   <input type="date" name="fecha" value="{{ hoy_iso }}" max="{{ hoy_iso }}">
   <input name="nota" placeholder="por qué (opcional)">
   <button class="btn chico">Anotar</button></form></details>
- </div>{% else %}{% for c in p.comps if c.sig %}<div class="eq-acc">
- <details class="eq-d"><summary class="btn sec chico">Adelanto</summary>
+ </div>{% else %}{% set adel = p.comps|selectattr('sig')|list %}{% if adel %}<div class="eq-acc">{% for c in adel %}
+ <details class="eq-d"><summary class="btn sec chico">Adelanto{% if adel|length > 1 %} · {{ (c.subcategoria or c.nombre)|replace(p.nombre, '')|trim|lower }}{% endif %}</summary>
  <form method="post" action="/equipo/adelanto-fijo" class="fal-f">
   <input type="hidden" name="comp" value="{{ c.id }}">
   <span class="cf-in"><span class="mini">$</span><input name="monto" inputmode="decimal" required style="width:100px" placeholder="{{ '%.2f'|format(c.falta) }}"></span>
   <select name="cuenta_id" required><option value="">¿De qué caja?</option>{% for cu in CUENTAS %}<option value="{{ cu.id }}">{{ cu.nombre|caja }}</option>{% endfor %}</select>
   <input type="date" name="fecha" value="{{ hoy_iso }}" max="{{ hoy_iso }}">
   <button class="btn chico">Adelantar</button></form>
- <div class="mini" style="margin-top:6px">Se descuenta del pago del {{ c.sig|dia }}.</div></details>
- </div>{% endfor %}<div class="mini eq-nota">Se le paga desde <a href="/finanzas/recurrentes">Pagos recurrentes</a>.</div>{% endif %}
+ <div class="mini" style="margin-top:6px">Se descuenta del pago del {{ c.sig|dia }}.</div></details>{% endfor %}
+ </div>{% endif %}<div class="mini eq-nota">Se le paga desde <a href="/finanzas/recurrentes">Pagos recurrentes</a>.</div>{% endif %}
  {% if p.pagos %}<table data-cols="Fecha:15|Qué:45|De qué caja:22|Monto:18" class="lineas eq-t"><tr><th>Fecha</th><th>Qué</th><th>De qué caja</th><th class="num">Monto</th></tr>
  {% for g in p.pagos[:12] %}<tr>
   <td class="mono">{{ g.fecha|dia }}
