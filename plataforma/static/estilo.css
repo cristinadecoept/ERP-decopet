@@ -1826,11 +1826,6 @@ html.oscuro .pack-tag.hora-tag{color:#f0c877;background:rgba(240,200,119,.14)}
 .tp-hist li.tp-mes{font-size:12.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:var(--verde-osc);padding:14px 0 4px;border-bottom:0}
 .tp-hist.tp-sem li{flex-direction:row;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0}.tp-hist.tp-sem li>span{font-size:15px;color:var(--tinta-2)}.tp-hist.tp-sem li>span b{font-size:15px;color:var(--tinta)}
 .tp-hist.tp-sem li.tp-mes{display:flex;justify-content:space-between;padding-top:14px}.tp-hist.tp-sem li.tp-mes span{font-size:12.5px;color:var(--verde-osc)}
-/* Navidad (Cristina, 9 dic): gorrito sobre la 'd' del logo, hasta el 1 de enero. Medido sobre la 'd': la banda se
-   apoya en la punta de la letra y la punta del gorro cae hacia la 'e', como si la letra lo llevara puesto */
-html[data-navidad] .lat .logo-wrap::before,html[data-navidad] .bm-logo::before{content:"";position:absolute;background:url(/static/gorro-navidad.svg) no-repeat center/contain;pointer-events:none;z-index:2;transform-origin:38% 80%;transform:rotate(-12deg);filter:drop-shadow(0 1px 1px rgba(0,0,0,.12))}
-html[data-navidad] .lat .logo-wrap::before{width:36px;height:29px;left:27px;top:4px}
-html[data-navidad] .bm-logo{position:relative;display:inline-block}html[data-navidad] .bm-logo::before{width:23px;height:19px;left:8px;top:-12px}
 /* Taller (Cristina, 9 dic): saludo y tarjetas como el inicio de Victor; los avisos en lista, los viejos escondidos */
 .tl-res{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none;margin-bottom:22px}.tl-res .vi-n{font-size:15.5px}
 .tl-avisos{list-style:none;margin:12px 0 0;padding:0}.tl-avisos li{display:flex;align-items:center;gap:14px;padding:10px 0;border-top:1px solid var(--linea)}
