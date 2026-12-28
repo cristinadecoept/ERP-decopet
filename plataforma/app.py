@@ -221,8 +221,14 @@ def _entradas_de(con, oid):
         if del_pagado > 0.009:
             if len(formas1) <= 1: filas_p[-1]["linea"] = round(filas_p[-1]["linea"] + del_pagado, 2)   # misma forma: dentro del producto
             else:
-                for f in filas_p: f["forma"] = " + ".join(formas1[:-1])                 # el delivery va aparte, con la última forma
-                out.append(dict(filas_p[-1], producto="Delivery", precio=del_pagado, cantidad=0, linea=del_pagado, forma=formas1[-1],
+                # el delivery va aparte, con la forma con que se pagó menos (lo grande es el producto), sin importar cuál se anotó primero.
+                # Si con esa pagó menos que el delivery, sale eso y el resto va en el producto: $100 en efectivo y $8 por Pago Móvil (Cristina, 28 dic: #9612)
+                por_forma = {x: round(sum(p["monto_usd"] or 0 for p in por_dia[d1] if p["forma"] == x), 2) for x in formas1}
+                f_del = min(reversed(formas1), key=por_forma.get); d_ = min(por_forma[f_del], del_pagado)
+                if por_forma[f_del] <= del_pagado + 0.009:   # si con esa también pagó parte del producto, el producto lleva todas
+                    for f in filas_p: f["forma"] = " + ".join(x for x in formas1 if x != f_del)
+                filas_p[-1]["linea"] = round(filas_p[-1]["linea"] + del_pagado - d_, 2)
+                out.append(dict(filas_p[-1], producto="Delivery", precio=d_, cantidad=0, linea=d_, forma=f_del,
                                   color=None, malla=0, personalizacion=None, lid=filas_p[-1]["lid"] + 0.5))
     elif base > 0.009 and pag1 - sobra > 0.009:
         out.append(dict(comun, producto="Delivery", precio=pag1 - sobra, cantidad=0, linea=round(pag1 - sobra, 2), forma=forma1,

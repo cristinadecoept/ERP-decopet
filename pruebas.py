@@ -2002,6 +2002,28 @@ def _():
         assert sum(f["linea"] for f in filas) == 75 and filas[-1]["fecha"] == "2026-12-10" and filas[-1]["forma"] == "Efectivo USD", filas
         con.close()
 
+@prueba("Registro de ventas: pagado de dos formas el mismo día, cada forma sale con lo que se pagó ($100 en efectivo y $8 por Pago Móvil), en cualquier orden")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("INSERT INTO clientes (id,nombre,nombre_pila,telefono) VALUES (57,'Edwin Mixto','Edwin','04141112239')")
+        def filas(delivery, pagos):
+            tot = 98 + delivery
+            oid = con.execute("""INSERT INTO ordenes (numero,cliente_id,estado,estado_pago,subtotal,delivery,total,tipo_entrega,creado_en)
+                                 VALUES (?,57,'entregada','pagada',98,?,?,'delivery','2026-12-27 09:34:16')""", (f"#MX{pagos}", delivery, tot)).lastrowid
+            con.execute("INSERT INTO orden_lineas (orden_id,nombre,cantidad,precio,total) VALUES (?,'Porche',1,98,98)", (oid,))
+            for f, m in pagos: con.execute("INSERT INTO pagos (orden_id,forma,monto_usd,monto_real,moneda,fecha,estado) VALUES (?,?,?,?,'USD','2026-12-28','confirmado')", (oid, f, m, m))
+            con.commit(); r = [(f["producto"], f["linea"], f["forma"]) for f in A._entradas_de(con, oid)]
+            assert round(sum(x[1] for x in r), 2) == round(sum(m for _f, m in pagos), 2), r
+            return r
+        ef, pm = "Efectivo USD", "Pago Móvil VES"
+        bien = [("Porche", 100, ef), ("Delivery", 8, pm)]
+        assert filas(10, [(ef, 100), (pm, 8)]) == bien
+        assert filas(10, [(pm, 8), (ef, 100)]) == bien, "da igual cuál se anotó primero"
+        assert filas(5, [(pm, 5), (ef, 98)]) == [("Porche", 98, ef), ("Delivery", 5, pm)]
+        assert filas(5, [(pm, 15), (ef, 88)]) == [("Porche", 98, f"{pm} + {ef}"), ("Delivery", 5, pm)], "con Pago Móvil pagó también parte del producto"
+        con.close()
+
 @prueba("Registro de ventas: en un pedido con Cashea y delivery agregado aparte, el delivery sale con su monto exacto ($5, no $5.76) y el recargo queda en el producto")
 def _():
     with erp_de_prueba() as c:
