@@ -339,6 +339,7 @@ def _():
     t = A.texto_aviso("Marisol", "Ingrid", "1× Rampa", True, hora=True, navidad=False)
     assert "*Tu pedido: 1× Rampa*" in t, t
     assert "programado para mañana entre {desde} y {hasta}" in t and "Navidad" not in t, t
+    assert A.es_navidad(d("2026-12-25")) and not A.es_navidad(d("2026-12-26")) and not A.es_navidad(d("2027-01-02")), "lo de Navidad solo sale hasta el 25"
     h = open(BASE / "templates" / "mis_entregas.html", encoding="utf-8").read()
     assert 'id="dlg-hora"' in h and h.count("hora=True") == h.count("texto_aviso("), "en Mis entregas todo WhatsApp al cliente pide las horas"
 

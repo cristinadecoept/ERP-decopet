@@ -480,6 +480,12 @@ def link_ubicacion(maps, direccion=None, ciudad=None):
 
 HORA_DESDE, HORA_HASTA, HORA_A_LAS = "{desde}", "{hasta}", "{son_las_hasta}"   # las llena el despachador al tocar WhatsApp (mis_entregas.html)
 
+def es_navidad(hoy=None):
+    """Del 1 al 25 de diciembre el aviso dice que hay cola por Navidad (Cristina, 29 dic: después del 25 ya no)."""
+    hoy = hoy or datetime.date.today()
+    return hoy.month == 12 and hoy.day <= 25
+
+
 def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=None, ciudad=None, hora=False, navidad=None):
     """El aviso que el despachador le manda al cliente antes de llevarle el pedido (Cristina, 6 oct: con 💚🐶👋🏻👀🙌🏻; en Decopet
     el corazón siempre es verde, nunca rojo). Lleva a dónde va y el link del mapa, y le pide confirmar que es su dirección.
@@ -504,7 +510,7 @@ def texto_aviso(cliente, despachador, lleva, manana=False, direccion=None, maps=
     else:
         lin.append("¿Me pasas tu dirección y tu ubicación por aquí? 📍")
     if hora:
-        if navidad is None: navidad = datetime.date.today().month == 12
+        if navidad is None: navidad = es_navidad()
         lin.append("")
         if navidad: lin.append("Como es Navidad estamos full y hay mucha cola 🎄")
         lin.append(f"Si por alguna razón {HORA_A_LAS} y no te he escrito, avísame por aquí y te digo cuánto me falta 🙌🏻")
