@@ -2362,6 +2362,34 @@ def _():
         con.close()
 
 
+@prueba("Equipo: 'Ya no trabaja aquí' quita acceso, nómina y Telegram y lo saca de Equipo y de la quincena; sus pagos quedan y puede volver")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        pid = con.execute("""INSERT INTO usuarios (nombre,usuario,correo,rol,activo,nomina,sueldo_mes,telegram_chat)
+                             VALUES ('Mario Sefue','mario','mario@prueba.com','taller',1,1,140,'123')""").lastrowid
+        caja = con.execute("SELECT id FROM cuentas WHERE activa=1 ORDER BY id LIMIT 1").fetchone()[0]
+        con.execute("INSERT INTO gastos (fecha,monto_usd,moneda,categoria,subcategoria,proveedor,cuenta_id) VALUES (date('now'),28,'USD','Equipo','Quincena','Mario Sefue',?)", (caja,)); con.commit()
+        u = lambda: con.execute("SELECT * FROM usuarios WHERE id=?", (pid,)).fetchone()
+        for rol in ("taller", "logistica", "despachador"):
+            sesion_de(c, rol); c.post(f"/equipo/persona/{pid}/se-fue", follow_redirects=False)
+            assert u()["activo"] == 1 and not u()["se_fue"], f"{rol} no puede"
+        sesion_de(c, "admin")
+        assert f'action="/equipo/persona/{pid}/se-fue"' in c.get("/equipo").text
+        c.post(f"/equipo/persona/{pid}/se-fue", follow_redirects=False)
+        x = u(); assert (x["activo"], x["nomina"], x["telegram_chat"]) == (0, 0, None) and x["se_fue"], dict(x)
+        h = c.get("/equipo").text
+        assert f'id="p{pid}"' not in h and "<h3>Mario Sefue</h3>" not in h and "Ya no están" in h, "sale de las listas y de la nómina"
+        assert "Mario Sefue" not in A.quincena_pendiente(con, datetime.date.today())[1], "no sale en la quincena"
+        assert con.execute("SELECT COUNT(*) FROM gastos WHERE proveedor='Mario Sefue'").fetchone()[0] == 1, "sus pagos quedan"
+        c.post(f"/equipo/persona/{pid}/se-fue", data={"volver": "1"}, follow_redirects=False)
+        assert not u()["se_fue"] and u()["activo"] == 0 and f'id="p{pid}"' in c.get("/equipo").text, "vuelve, sin acceso hasta que se lo den"
+        yo = con.execute("SELECT id FROM usuarios WHERE rol='admin' AND activo=1 ORDER BY id DESC LIMIT 1").fetchone()[0]
+        c.post(f"/equipo/persona/{yo}/se-fue", follow_redirects=False)
+        assert con.execute("SELECT activo FROM usuarios WHERE id=?", (yo,)).fetchone()[0] == 1, "Cristina no se puede sacar a sí misma"
+        con.close()
+
+
 @prueba("Adelanto a un despachador: si se borra (Cash flow o Gastos), lo que se pagó con él vuelve a quedar por pagar")
 def _():
     with erp_de_prueba() as c:

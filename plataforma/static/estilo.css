@@ -1555,6 +1555,7 @@ html.oscuro .quedan-pack{background:rgba(127,201,164,.16);color:#7fc9a4}
 .eqp-reg>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .eqp-reg>summary::-webkit-details-marker{display:none}
 .eqp-reg[open]>summary{margin-bottom:10px}
+.eqp-ido{display:flex;align-items:center;gap:10px;padding:8px 0}.eqp-ido form{margin-left:auto}
 @media (max-width:720px){
  .eqp>summary{grid-template-columns:36px minmax(0,1fr) auto;row-gap:6px}
  .eqp-acc{grid-column:2;flex-direction:row;flex-wrap:wrap;gap:6px;align-items:center}

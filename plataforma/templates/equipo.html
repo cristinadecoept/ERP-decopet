@@ -40,9 +40,10 @@
    <form method="post" action="/equipo/persona/{{ p.id }}/telegram-quitar"><button class="btn sec chico">Desconectar</button></form>
    {% elif p.tg_link %}<span class="mini">Telegram:</span><a class="btn chico" href="https://wa.me/?text={{ ('Toca este link para recibir los avisos de Decopet en Telegram: ' ~ p.tg_link)|urlencode }}" target="_blank" rel="noreferrer">Mandarle el link por WhatsApp ↗</a>
    <button type="button" class="btn sec chico" onclick="navigator.clipboard.writeText('{{ p.tg_link }}');this.textContent='Copiado ✓'">Copiar link</button>{% endif %}</div>{% endif %}
-  {% if p.activo or p.bloqueado %}<div class="eqp-otras">
+  {% if not (yo and yo.id == p.id) %}<div class="eqp-otras">
    {% if p.activo and not (yo and yo.id == p.id) %}<form method="post" action="/equipo/persona/{{ p.id }}/cerrar-sesion"><button class="btn sec chico">Cerrar su sesión</button></form>{% endif %}
    {% if p.bloqueado %}<form method="post" action="/equipo/persona/{{ p.id }}/desbloquear"><button class="btn sec chico">Desbloquear</button></form>{% endif %}
+   <form method="post" action="/equipo/persona/{{ p.id }}/se-fue" onsubmit="return confirm({{ ('¿' ~ p.nombre ~ ' ya no trabaja aquí? Se le quita el acceso y la nómina. Sus pagos quedan guardados.')|tojson|forceescape }})"><button class="btn sec chico">Ya no trabaja aquí</button></form>
   </div>{% endif %}
  </div>
 </details>
@@ -131,6 +132,10 @@
 </div>
 {% endfor %}
 
+{% if idos %}<details class="tarjeta eqp-reg" id="idos"><summary><h3>Ya no están</h3><span class="mini">{{ idos|length }}</span></summary>
+ {% for p in idos %}<div class="eqp-ido"><b>{{ p.nombre }}</b><span class="mini">desde el {{ p.se_fue|dia }}</span>
+  <form method="post" action="/equipo/persona/{{ p.id }}/se-fue"><input type="hidden" name="volver" value="1"><button class="btn sec chico">Volvió</button></form></div>{% endfor %}
+</details>{% endif %}
 <details class="tarjeta eqp-reg"><summary><h3>Registro de cambios</h3><span class="mini">quién le dio o le quitó el acceso a quién</span></summary>
  {% if registro %}<table class="lineas" data-cols="Cuándo:22|Quién:20|A quién:20|Qué:38"><tr><th>Cuándo</th><th>Quién</th><th>A quién</th><th>Qué</th></tr>
  {% for r in registro %}<tr><td class="mono">{{ r.cuando|fecha(true) }}</td><td>{{ r.quien }}</td><td>{{ r.persona }}</td><td>{{ r.que }}</td></tr>{% endfor %}</table>

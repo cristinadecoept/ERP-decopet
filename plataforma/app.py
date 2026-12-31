@@ -894,6 +894,7 @@ COLUMNAS = (
     ("usuarios", "despachador", "TEXT"),   # a qué despachador corresponde este usuario
     ("usuarios", "correo", "TEXT"),        # con el que entra por Cloudflare (en el servidor no hay claves del ERP)
     ("usuarios", "nomina", "INTEGER NOT NULL DEFAULT 0"), ("usuarios", "sueldo_mes", "REAL"),   # está en la nómina de Equipo
+    ("usuarios", "se_fue", "TEXT"),        # el día que dejó de trabajar aquí: sale de Equipo, sus pagos quedan (Cristina, 31 dic)
     ("usuarios", "visto_en", "TEXT"),      # la última vez que abrió algo del ERP
     ("usuarios", "telegram_chat", "TEXT"), ("usuarios", "telegram_codigo", "TEXT"),   # a dónde le llegan los avisos de Telegram
     ("repuestos_prepagados", "agencia", "TEXT"),
@@ -5678,6 +5679,9 @@ def equipo(request: Request, err: str = "", abrir: str = "", con=Depends(db)):
     personas = [dict(r) for r in con.execute("""SELECT * FROM usuarios WHERE rol!='sistema'
                                                 ORDER BY activo DESC, CASE rol WHEN 'admin' THEN 0 WHEN 'logistica' THEN 1
                                                 WHEN 'taller' THEN 2 WHEN 'despachador' THEN 3 ELSE 4 END, nombre""")]
+    nombres = {p["id"]: p["nombre"] for p in personas}
+    idos = sorted((p for p in personas if p["se_fue"]), key=lambda p: p["se_fue"], reverse=True)   # ya no trabajan aquí: aparte y cerrado
+    personas = [p for p in personas if not p["se_fue"]]
     tg_sincronizar(con)
     if tg_config(con)["bot"]:   # quien se acaba de conectar ya sale conectado
         chats = {r[0]: r[1] for r in con.execute("SELECT id, telegram_chat FROM usuarios")}
@@ -5697,10 +5701,9 @@ def equipo(request: Request, err: str = "", abrir: str = "", con=Depends(db)):
                  n_mes=sum(1 for x in fl if x["fecha"][:7] == hoy.isoformat()[:7]),
                  id=next(p["id"] for p in personas if p["nomina"] and p["nombre"] == n))
         gente.append(f)
-    nombres = {p["id"]: p["nombre"] for p in personas}
     registro = [dict(r) | {"quien": nombres.get(r["quien_id"], "—"), "persona": nombres.get(r["persona_id"], "—")}
                 for r in con.execute("SELECT * FROM accesos_registro ORDER BY id DESC LIMIT 60")]
-    return render(request, "equipo.html", seccion="equipo", personas=personas, gente=gente, hoy_iso=hoy.isoformat(),
+    return render(request, "equipo.html", seccion="equipo", personas=personas, idos=idos, gente=gente, hoy_iso=hoy.isoformat(),
                   falta_quincena=quincena_pendiente(con, hoy)[1], registro=registro, err=err, abrir=abrir,
                   yo=quien_es(request), ACCESOS=ACCESOS, QUE_VE=QUE_VE, por_correo=CF_ACCESS.activo(), tg_bot=tg_config(con)["bot"],
                   cloudflare=cfg_json(con, "cloudflare_equipo", None) if CF_EQUIPO.configurado() else None,
@@ -5762,6 +5765,7 @@ def equipo_persona(request: Request, id: int = Form(0), nombre: str = Form(""), 
     if id:
         con.execute("""UPDATE usuarios SET nombre=?, correo=?, usuario=?, rol=?, activo=?, despachador=?, nomina=?, sueldo_mes=?
                        WHERE id=?""", valores + (id,))
+        if entra or en_nomina: con.execute("UPDATE usuarios SET se_fue=NULL WHERE id=?", (id,))   # si vuelve a entrar o a cobrar, está en el equipo
     else:
         id = con.execute("""INSERT INTO usuarios (nombre, correo, usuario, rol, activo, despachador, nomina, sueldo_mes, creado_en)
                             VALUES (?,?,?,?,?,?,?,?,date('now'))""", valores).lastrowid
@@ -5795,6 +5799,27 @@ def equipo_cerrar_sesion(request: Request, pid: int, con=Depends(db)):
     if p:
         cerrar_sesiones(con, p); anotar_acceso(con, (quien_es(request) or {}).get("id"), pid, "Le cerró la sesión"); con.commit()
     return RedirectResponse(f"/equipo#p{pid}", status_code=303)
+
+
+@app.post("/equipo/persona/{pid}/se-fue")
+def equipo_se_fue(request: Request, pid: int, volver: str = Form(""), con=Depends(db)):
+    """Ya no trabaja aquí (Cristina, 31 dic): de un toque pierde el acceso, la nómina y los avisos de Telegram, y sale de Equipo.
+    No se borra: sus pagos son gastos de Decopet y el registro de cambios lo nombra. Con volver=1 regresa, sin acceso ni nómina."""
+    if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
+    p = con.execute("SELECT * FROM usuarios WHERE id=? AND rol!='sistema'", (pid,)).fetchone()
+    yo = quien_es(request); yo_id = yo["id"] if yo else None
+    if not p: return RedirectResponse("/equipo", status_code=303)
+    if volver:
+        con.execute("UPDATE usuarios SET se_fue=NULL WHERE id=?", (pid,)); anotar_acceso(con, yo_id, pid, "Volvió al equipo"); con.commit()
+        return RedirectResponse(f"/equipo?abrir={pid}#p{pid}", status_code=303)
+    if yo_id == pid: return RedirectResponse("/equipo?err=yo", status_code=303)
+    if p["rol"] == "admin" and p["activo"] and not con.execute("SELECT 1 FROM usuarios WHERE rol='admin' AND activo=1 AND id!=?", (pid,)).fetchone():
+        return RedirectResponse("/equipo?err=ultima_admin", status_code=303)
+    con.execute("UPDATE usuarios SET activo=0, nomina=0, telegram_chat=NULL, telegram_codigo=NULL, se_fue=date('now','localtime') WHERE id=?", (pid,))
+    anotar_acceso(con, yo_id, pid, "Ya no trabaja aquí"); con.commit()
+    if p["activo"]:
+        cerrar_sesiones(con, p); con.commit(); sincronizar_cloudflare(con)
+    return RedirectResponse("/equipo", status_code=303)
 
 
 @app.post("/equipo/persona/{pid}/desbloquear")
