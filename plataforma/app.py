@@ -4114,7 +4114,7 @@ def finanzas_mes(request: Request, mes: str = Form(""), facturacion: str = Form(
     """Historial mensual que Cristina trae de su Excel. Solo se guardan los cuatro números que ella lleva."""
     if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
     mes = (mes or "").strip()[:7]
-    if len(mes) != 7: return RedirectResponse("/finanzas", status_code=303)
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", mes): return RedirectResponse("/finanzas?err=mes", status_code=303)   # 'Septiembre' se guardaba como 'Septiem'
     if borrar:
         con.execute("DELETE FROM resultados_mes WHERE mes=?", (mes,))
     else:

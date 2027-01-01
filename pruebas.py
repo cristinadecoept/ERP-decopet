@@ -2390,6 +2390,26 @@ def _():
         con.close()
 
 
+@prueba("Resultados: las unidades de un mes se pueden corregir las veces que haga falta; lo oculto de un formulario dentro de una tabla no se pierde al guardar sin recargar")
+def _():
+    # dentro de una tabla el navegador saca lo que va en el <form>; al cambiar la pantalla sin recargar ya no viajaba el mes y no se guardaba (Cristina, 31 dic)
+    for f in sorted((A.BASE / "templates").glob("*.html")):
+        for x in re.findall(r"<tr[^>]*>\s*<form[^>]*>(.*?)</form>", f.read_text(), re.S):
+            assert all("form=" in i for i in re.findall(r"<input[^>]*>", x)), f"{f.name}: {x[:120]}"
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.execute("DELETE FROM config WHERE clave='clave_resultados'"); con.commit()
+        sesion_de(c, "admin")
+        u = lambda: con.execute("SELECT unidades FROM resultados_mes WHERE mes='2026-12'").fetchone()
+        for n in ("0", "210", "215"):
+            c.post("/finanzas/mes", data={"mes": "2026-12", "facturacion": "18200.3", "unidades": n}, follow_redirects=False); assert u()[0] == int(n)
+        assert 'form="h-1" name="mes" value=' in c.get("/finanzas?anio=2026").text
+        for malo in ("", "Septiembre 2026", "2026-13"):
+            r = c.post("/finanzas/mes", data={"mes": malo, "unidades": "5"}, follow_redirects=False); assert r.headers["location"] == "/finanzas?err=mes"
+        assert not con.execute("SELECT 1 FROM resultados_mes WHERE mes NOT LIKE '20__-__'").fetchone()
+        assert "No se guardó: elige el mes." in c.get("/finanzas?err=mes").text
+        con.close()
+
+
 @prueba("Adelanto a un despachador: si se borra (Cash flow o Gastos), lo que se pagó con él vuelve a quedar por pagar")
 def _():
     with erp_de_prueba() as c:

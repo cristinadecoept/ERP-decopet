@@ -19,8 +19,9 @@
 <div class="nota-cli" style="margin-top:10px"><span class="t">De dónde sale cada mes</span>{% if auto %}Los meses que cargas a mano mandan. Los demás los calcula el ERP desde {{ cashflow_desde|el_fecha }} con las órdenes y los gastos.{% else %}Cada mes lo cargas tú aquí abajo. Cuando confíes en que el ERP lo haga solo, me avisas y lo prendo.{% endif %}</div>
 
 <h2 class="seccion-t">Cargar o corregir un mes</h2>
+{% if request.query_params.get('err') == 'mes' %}<div class="cf-err">No se guardó: elige el mes.</div>{% endif %}
 <div class="tabla"><table data-cols="Mes:12|Facturación:11|Unidades:9|Gastos:11|Sueldo:10|No es de este mes:12|Qué pasó:18|:17" data-min="1100"><tr><th>Mes</th><th class="num">Facturación</th><th class="num">Unidades</th><th class="num">Gastos</th><th class="num">Sueldo</th><th class="num">No es de este mes</th><th>Qué pasó</th><th></th></tr>
-{% for h in historial %}<tr><form method="post" action="/finanzas/mes" id="h-{{ loop.index }}"><input type="hidden" name="mes" value="{{ h.mes }}"></form>
+{% for h in historial %}<tr><form method="post" action="/finanzas/mes" id="h-{{ loop.index }}"></form><input type="hidden" form="h-{{ loop.index }}" name="mes" value="{{ h.mes }}">
  <td><b>{{ MESES_N[h.mes[5:]|int - 1]|capitalize }} {{ h.mes[:4] }}</b></td>
  <td class="num" style="width:120px"><input form="h-{{ loop.index }}" name="facturacion" type="number" step="0.01" value="{{ '%g'|format(h.facturacion or 0) }}" style="text-align:right"></td>
  <td class="num" style="width:90px"><input form="h-{{ loop.index }}" name="unidades" type="number" value="{{ h.unidades or 0 }}" style="text-align:right"></td>
