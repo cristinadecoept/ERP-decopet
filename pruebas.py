@@ -2328,6 +2328,41 @@ def _():
         con.close()
 
 
+@prueba("Pago fijo pagado a medias (Víctor: $15 de $35): sigue saliendo lo que falta, y se cierra al completar")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        hoy = datetime.date.today(); h = hoy.isoformat()
+        con.execute("DELETE FROM compromisos"); con.execute("INSERT OR REPLACE INTO config (clave,valor) VALUES ('pagos_desde',?)", (h,))
+        nuevo = lambda monto, unidad=None: con.execute("""INSERT INTO compromisos (nombre,categoria,subcategoria,proveedor,monto,moneda,frecuencia,dia,activo,unidad)
+                             VALUES ('Vico Prueba','Equipo','Pago semanal','Vico Prueba',?,'USD','semanal',?,1,?)""", (monto, hoy.weekday(), unidad)).lastrowid
+        cid = nuevo(35); agua = nuevo(20, "botellones")
+        con.execute("INSERT INTO usuarios (nombre,usuario,rol,activo,nomina) VALUES ('Vico Prueba','vico','retiros',0,1)")
+        caja = con.execute("SELECT id FROM cuentas WHERE activa=1 AND moneda='USD' ORDER BY id LIMIT 1").fetchone()[0]; con.commit()
+        sesion_de(c, "admin")
+        pagar = lambda i, m: c.post(f"/finanzas/recurrentes/{i}/pagar", data={"vence": h, "monto": m, "cuenta_id": caja, "volver": "/inicio"}, follow_redirects=False)
+        pend = lambda i: next((p for p in A.pagos_pendientes(con, 0) if p["id"] == i and p["vence"] == h), None)
+        pagar(cid, "15")
+        assert pend(cid) and (pend(cid)["monto"], pend(cid)["adelanto"]) == (20, 15), pend(cid)
+        ini = re.sub(r"<[^>]+>", "", c.get("/inicio").text)
+        assert "faltan $20.00 (ya le diste $15.00)" in ini, "Inicio dice lo que falta"
+        assert not A.historial_pagos(con, cid)[0]["adelanto"], "el mismo día es un pago, no un adelanto"
+        # la segunda parte borrada vuelve a faltar; completar lo cierra
+        pagar(cid, "5"); assert pend(cid)["monto"] == 15
+        gid = con.execute("SELECT MAX(id) FROM gastos WHERE adelanto_comp=?", (cid,)).fetchone()[0]
+        con.execute("DELETE FROM gastos WHERE id=?", (gid,)); con.commit(); assert pend(cid)["monto"] == 20
+        pagar(cid, "20"); assert pend(cid) is None, "completo: ya no sale"
+        assert con.execute("SELECT SUM(monto_usd) FROM gastos WHERE proveedor='Vico Prueba'").fetchone()[0] == 35, "de la caja sale lo que se pagó, una sola vez"
+        # lo que se paga por cantidad cambia cada vez: vale lo que se anote
+        pagar(agua, "12"); assert pend(agua) is None
+        # al día siguiente del pago a medias, Víctor ve cuánto le falta
+        con.execute("DELETE FROM compromisos_pagos"); con.execute("DELETE FROM gastos WHERE monto_usd=20 AND proveedor='Vico Prueba'"); con.execute("UPDATE compromisos SET proveedor='Víctor' WHERE id=?", (cid,))
+        con.execute("DELETE FROM usuarios WHERE usuario='vico'"); con.execute("INSERT INTO usuarios (nombre,usuario,rol,activo,nomina) VALUES ('Víctor','vic','retiros',0,1)"); con.commit()
+        s = A.pagos_victor(con, hoy + datetime.timedelta(days=1))["sueldo"]
+        assert s and s["queda"] == 20 and s["falta"] == 35, s
+        con.close()
+
+
 @prueba("Adelanto del alquiler (Víctor): se descuenta del alquiler y no del semanal, y él solo puede cobrar lo que falta")
 def _():
     with erp_de_prueba() as c:

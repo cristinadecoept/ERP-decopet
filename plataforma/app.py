@@ -5897,11 +5897,17 @@ def recurrente_pagar(request: Request, cid: int, vence: str = Form(...), monto: 
     monto_usd = round(monto / tasa, 2) if (c["moneda"] == "VES" and tasa) else monto
     cant = cifra(cantidad) or None
     desc = c["nombre"] + (f" · {cant:g} {c['unidad']}" if cant and c["unidad"] else "")
+    # Se pagó menos de lo que toca (Cristina, 1 ene 2027: $15 de los $35 de Víctor): no se cierra, sigue saliendo lo que falta.
+    # Queda igual que un adelanto de ese pago. Lo que se paga por cantidad o en bolívares cambia cada vez: ahí vale lo que se anote.
+    falta = round((c["monto"] or 0) - adelantos_fijos(con).get((cid, vence), 0), 2) if c["moneda"] != "VES" and not c["unidad"] else 0
+    parte = 0 < monto_usd < falta - 0.009
+    if parte: desc += f" · una parte, faltan {fmt_usd(falta - monto_usd)}"
     cur = con.execute("""INSERT INTO gastos (fecha, monto_usd, monto_real, moneda, tasa, categoria, subcategoria, descripcion, proveedor, cuenta_id,
-                         cantidad, unidad, recurrente, usuario_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?)""",
+                         cantidad, unidad, recurrente, usuario_id, adelanto_comp, adelanto_vence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?)""",
                       ((fecha or "").strip() or datetime.date.today().isoformat(), monto_usd, monto, c["moneda"], tasa if c["moneda"] == "VES" else None, c["categoria"] or "Otros gastos", c["subcategoria"], desc, c["proveedor"],
-                       int(cuenta_id) if cuenta_id else c["cuenta_id"], cant, c["unidad"], uid_de(request)))
-    con.execute("INSERT OR IGNORE INTO compromisos_pagos (compromiso_id, vence, gasto_id) VALUES (?,?,?)", (cid, vence, cur.lastrowid)); con.commit()
+                       int(cuenta_id) if cuenta_id else c["cuenta_id"], cant, c["unidad"], uid_de(request), cid if parte else None, vence if parte else None))
+    if not parte: con.execute("INSERT OR IGNORE INTO compromisos_pagos (compromiso_id, vence, gasto_id) VALUES (?,?,?)", (cid, vence, cur.lastrowid))
+    con.commit()
     return RedirectResponse(volver, status_code=303)
 
 
@@ -8546,7 +8552,7 @@ def historial_pagos(con, cid, n=12):
     # los adelantos van con la semana del pago del que se descuentan (Cristina, 18 dic)
     for r in con.execute("""SELECT * FROM (SELECT g.fecha, g.monto_usd, cp.pagado_en, cp.vence, cu.nombre caja, 0 adelanto, g.id gid FROM compromisos_pagos cp JOIN gastos g ON g.id=cp.gasto_id
                             LEFT JOIN cuentas cu ON cu.id=g.cuenta_id WHERE cp.compromiso_id=?
-                            UNION ALL SELECT g.fecha, g.monto_usd, NULL, g.adelanto_vence, cu.nombre, 1, g.id FROM gastos g LEFT JOIN cuentas cu ON cu.id=g.cuenta_id
+                            UNION ALL SELECT g.fecha, g.monto_usd, NULL, g.adelanto_vence, cu.nombre, g.fecha < g.adelanto_vence, g.id FROM gastos g LEFT JOIN cuentas cu ON cu.id=g.cuenta_id
                             WHERE g.adelanto_comp=?) ORDER BY fecha DESC, gid DESC LIMIT ?""", (cid, cid, n)):
         f = datetime.date.fromisoformat(r["fecha"][:10]); hora = ""
         if (r["pagado_en"] or "")[:10] == r["fecha"][:10] and len(r["pagado_en"]) >= 16:
@@ -8574,7 +8580,10 @@ def pagos_victor(con, hoy=None):
         estado = "pagado" if ya and (hoy - ult).days <= 2 else ("hoy" if ult == hoy else "proximo")
         prox = ult + datetime.timedelta(days=7) if ult < hoy or ya else ult
         adel = adelantos_fijos(con).get((sem["id"], (ult if estado == "hoy" else prox).isoformat()), 0) if estado != "pagado" else 0
-        out["sueldo"] = {"monto": sem["monto"], "adelanto": adel, "falta": round(max((sem["monto"] or 0) - adel, 0), 2), "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat(),
+        # del último día de pago le dieron solo una parte: se le dice cuánto le falta
+        parte = adelantos_fijos(con).get((sem["id"], ult.isoformat()), 0) if ult < hoy and not ya else 0
+        out["sueldo"] = {"queda": round(max(sem["monto"] - parte, 0), 2) if parte else 0, "queda_dia": f"{DIAS[ult.weekday()].lower()} {ult.day:02d}/{ult.month:02d}",
+                         "monto": sem["monto"], "adelanto": adel, "falta": round(max((sem["monto"] or 0) - adel, 0), 2), "estado": estado, "dia": DIAS[dia].lower(), "prox": prox.isoformat(),
                          "prox_txt": f"{DIAS[prox.weekday()].lower()} {prox.day:02d}/{prox.month:02d}"}   # sin abreviar (Cristina, 9 dic)
     alq = next((c for c in comps if c["frecuencia"] in ("inicio_mes", "mensual") and "alquiler" in plano(c["nombre"])), None)
     if alq:
