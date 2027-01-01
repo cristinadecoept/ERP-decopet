@@ -6359,16 +6359,17 @@ RESULTADOS = {"compro": "Compró", "mensaje": "Mensaje enviado", "fecha": "Lo qu
 # qué opciones se ofrecen según el tipo de seguimiento
 RESULTADOS_POR_TIPO = {"primer_repuesto": ["compro", "mensaje", "fecha", "no_se_adapto", "ya_no_usa"], "cumple": ["felicitado"], "cobro": ["pago", "mensaje"], "basico": ["paso_pro", "otro_basico", "mensaje", "fecha", "no_le_interesa"], "*": ["compro", "mensaje", "fecha", "no_se_adapto", "ya_no_usa"]}   # el perro no se adaptó: también en los repuestos siguientes (Cristina, 12 nov)
 REINTENTO_DIAS = 3   # cobro: "Mensaje enviado" sin respuesta → vuelve a aparecer a los 3 días
-PAUSAS_SEG = [3, 7, 14]   # los demás: 2º a los 3 días, 3º a la semana, 4º a las 2 semanas
-# Cristina (13 dic 2026): 4 mensajes sin respuesta y se tira la toalla: no sale más (si vuelve a comprar, empieza de cero).
+PAUSAS_SEG = [3, 7]   # repuestos: 2º a los 3 días, 3º y último a la semana
+PAUSAS_BASICO = [3, 7, 14]   # el Básico sigue con 4
+# Cristina (1 ene 2027): 3 mensajes sin respuesta (antes 4) y se tira la toalla: no sale más (si vuelve a comprar, empieza de cero).
 # Y quien lleva más de 4 meses sin comprar tampoco sale: no vale la pena escribirle.
-MAX_SIN_RESPUESTA = len(PAUSAS_SEG) + 1
 MAX_DIAS_SIN_COMPRA = 120
 
 def pausa_seg(tipo, intentos):
     """Días hasta que vuelve a salir, con los intentos ya hechos contando el de hoy. None: no sale más."""
     if tipo == "cobro": return REINTENTO_DIAS
-    return PAUSAS_SEG[intentos - 1] if intentos <= len(PAUSAS_SEG) else None
+    pausas = PAUSAS_BASICO if tipo == "basico" else PAUSAS_SEG
+    return pausas[intentos - 1] if intentos <= len(pausas) else None
 
 def estado_resultado(r):
     """Texto del resultado elegido en Contactado: 'Mensaje enviado', 'Compró', 'Lo quiere el jue 25/09'..."""
@@ -6387,14 +6388,14 @@ def intento_seg(r):
     """Qué intento toca, el mismo número de la pastilla. El que pidió otro día no es un intento: se le escribe como la primera vez.
     El cobro sigue contando."""
     if not r or (r["resultado"] == "fecha" and r["posponer_hasta"]): return 1
-    return r["intentos"] + 1 if r["tipo"] == "cobro" else min(r["intentos"], len(PAUSAS_SEG)) + 1
+    return r["intentos"] + 1 if r["tipo"] == "cobro" else min(r["intentos"], len(PAUSAS_BASICO if r["tipo"] == "basico" else PAUSAS_SEG)) + 1
 
 def seguimientos_pendientes(con, umbral=None, ventana=1):
     """Seguimientos personalizados: cada miembro PRO se activa según SU fecha de entrega (del porche o del último repuesto)
     más su intervalo propio (cada cuánto compra repuesto; si no hay historial, 21 días). Es 'hoy' solo el día exacto
     (Cristina, 3 oct 2026); desde el día siguiente, si no se contactó, pasa a 'atrasado' (se ve en Seguimientos, no en Inicio).
     Entran también los clientes viejos de Airtable (ficha PRO o Básico, sin el porche como pedido, o solo en el Registro
-    de ventas). Quien lleva más de MAX_DIAS_SIN_COMPRA sin comprar o no respondió 4 mensajes ya no sale (Cristina, 13 dic 2026).
+    de ventas). Quien lleva más de MAX_DIAS_SIN_COMPRA sin comprar o no respondió 3 mensajes (4 el Básico) ya no sale (Cristina, 1 ene 2027).
     Salvo los de Airtable que nunca compraron repuesto (ni en las órdenes ni en el Registro de ventas): esos no salen.
     Los que ya estaban vencidos antes de INTEGRAR_DESDE no entran de golpe: cada día se suman VIEJOS_POR_DIA a 'Hoy',
     primero los que compraron hace menos y más veces. El que no se contactó el día que le tocaba sigue en 'Hoy' los días
@@ -6625,7 +6626,7 @@ def seguimiento_hecho(request: Request, clave: str = Form(...), cliente_id: int 
     if resultado == "mensaje":
         hechos = (prev["intentos"] if prev else 0) + (0 if corrige and prev else 1)
         pausa = pausa_seg(tipo, hechos)
-        if pausa is None: resultado = "no_responde"   # 4º sin respuesta: no sale más
+        if pausa is None: resultado = "no_responde"   # el último sin respuesta: no sale más
         else: hasta = (hoy + datetime.timedelta(days=pausa)).isoformat()
     elif resultado == "fecha":
         hasta = fecha or hoy.isoformat()   # vuelve a salir ese día: "lo quiere para hoy"
@@ -7354,41 +7355,26 @@ def mensajes_cumple(perro, ofrecer):
     return [(s.format(p=perro) + (" " + DESCUENTO_CUMPLE[i].format(x=x) if x else "")) for i, s in enumerate(SALUDOS_CUMPLE)]
 
 
-# Cuando el cliente no respondió: del 2º intento en adelante se le escribe distinto, corto y como habla una persona.
-# Cada lista va en orden (2º, 3º, 4º) y luego vuelve a empezar, así nunca recibe dos veces seguidas lo mismo.
-REINTENTOS_OFRECER = [
-    "¡Hooola{n}! {sigue} con el porche? 🐾 Cualquier cosa me dices 💚",
-    "¡Buenas{n}! Sin apuro 😊 Tenemos la grama fresca, cuando quieras me avisas y te hacemos el repuesto{tam}{para} 💚",
-    "¡Epa{n}! ¿Todo bien por allá? 😊 Ya sabes, {cuando} el repuesto{tam} me pegas un grito 💚",
-]
-REINTENTOS_PAGADO = [   # pack con saldo o repuesto prepagado. Los repuestos se hacen al pedir: nada de "está aquí" ni "te lo aparto"
-    "¡Hooola{n}! {sigue}? 🐾 Tenemos la grama fresca, avísame y te hacemos el repuesto{tam} {cual} 💚",
-    "¡Buenas{n}! Sin apuro 😊 Cuando quieras el repuesto{tam} {cual}{para}, me avisas y te lo hacemos 💚",
-    "¡Epa{n}! ¿Todo bien por allá? 😊 Ya sabes, {cuando} el repuesto{tam} {cual} me pegas un grito 💚",
-]
+# Del 1 al 5 de enero el mensaje del repuesto abre con el feliz año, una sola vez por cliente (Cristina, 1 ene 2027).
+ARRANCAN_EN_ENERO = {2027: datetime.date(2027, 1, 4)}   # hasta ese día se dice cuándo se arranca; sin fecha anotada, "ya estamos de vuelta"
 
 
-def mensajes_repuesto(con, s):
-    """Mensajes para ofrecer el repuesto, con el nombre de la persona y de sus perros. Mismo tono que los de cumpleaños.
-    El primero es el que abre el WhatsApp; del 2º intento en adelante es el que le toca a ese intento."""
+def toca_feliz_ano(con, cid, hoy):
+    """Del 1 al 5 de enero, si en este año todavía no se le ha escrito."""
+    return hoy.month == 1 and hoy.day <= 5 and not con.execute(
+        "SELECT 1 FROM seguimientos WHERE cliente_id=? AND substr(hecho_en,1,10)>=?", (cid, f"{hoy.year}-01-01")).fetchone()
+
+
+def mensajes_repuesto(con, s, hoy=None):
+    """Mensajes para ofrecer el repuesto, con los textos de Cristina (1 ene 2027): directos, sin preguntar cómo está el perro
+    ni decir que ya lo tiene pagado (se dice "el suyo"). El primero es el que abre el WhatsApp, el que toca a ese intento;
+    los demás salen en 'Otra versión'."""
+    hoy = hoy or datetime.date.today()
     c = con.execute("SELECT nombre, nombre_pila FROM clientes WHERE id=?", (s["cliente_id"],)).fetchone()
     quien = (c["nombre_pila"] or (c["nombre"] or "").split(" ")[0]).strip() if c else ""
     perros = [((r[0] or "").split() or [""])[0] for r in con.execute("SELECT nombre FROM mascotas WHERE cliente_id=? AND fallecida IS NULL ORDER BY id", (s["cliente_id"],))]
     perros = [p for p in perros if p]
     de = (" y ".join([", ".join(perros[:-1]), perros[-1]]) if len(perros) > 1 else perros[0]) if perros else ""
-    tam = (s.get("tamano") if s.get("tamano") not in (None, "—") else s.get("porche_tamano")) or ""   # los ya contactados traen el del cliente
-    tam = tam.lower(); tam = f" {tam}" if tam in ("mediano", "grande") else ""
-    sem = round((s.get("dias") or 0) / 7)
-    intento = s.get("intento") or 1
-    if intento >= 2 and s.get("tipo") in ("primer_repuesto", "repuesto", "prepagado"):
-        cual = "que tienes pagado" if s.get("tipo") == "prepagado" else "de tu pack" if s.get("pack") else ""
-        textos = REINTENTOS_PAGADO if cual else REINTENTOS_OFRECER
-        vuelta = (intento - 2) % len(textos)
-        varios = len(perros) > 1
-        sigue = f"¿Cómo {'siguen' if varios else 'sigue'} {de}" if de else "¿Cómo sigue todo"
-        cuando = f"cuando {de} {'necesiten' if varios else 'necesite'}" if de else "cuando necesites"
-        return [t.format(n=f" {quien}" if quien else "", sigue=sigue, cuando=cuando, tam=tam, cual=cual, para=f" para {de}" if de else "")
-                for t in textos[vuelta:] + textos[:vuelta]]
     hola = f"¡Hola {quien}! 👋" if quien else "¡Hola! 👋"
     if s.get("tipo") == "basico":   # el Básico no lleva repuesto: se le invita a pasarse a la Versión PRO (Cristina, 12 nov)
         va = "van" if len(perros) > 1 else "va"
@@ -7396,21 +7382,34 @@ def mensajes_repuesto(con, s):
             return [f"{hola} Te escribo por la Versión PRO que hablamos 🌱 ¿Te paso los detalles? 💚"]
         return [f"{hola} ¿Cómo {va} {de or 'todo'} con el porche Básico? 🐾 Te cuento que la Versión PRO trae repuesto: cuando toca, se cambia y listo 🌱 ¿Te paso los detalles? 💚",
                 f"{hola} ¿Has pensado en pasarte a la Versión PRO? 🌱 Es el porche con repuesto, que se cambia cada cierto tiempo. Si te interesa, te cuento 💚"]
-    if (s.get("estado") or "").startswith(("Lo quiere", "Lo quería")):   # ya dijo que lo quería para ese día: no se le ofrece como la primera vez (Cristina, 12 nov)
-        pagado = " que tienes pagado," if s.get("tipo") == "prepagado" or s.get("pack") else ""
-        return [f"{hola} Te escribo por el repuesto{pagado} que nos pediste para esta semana 🌱 ¿Qué día te lo llevamos? 💚"]
-    if s.get("tipo") == "prepagado":
-        return [f"{hola} Ya te toca el repuesto{tam} que tienes pagado 🌱 ¿Qué día te lo llevamos? 💚"]
-    porche = f"el porche de {de}" if de else "el porche"
-    al_porche = "al" + porche[2:]; del_porche = "del" + porche[2:]
-    va = "van" if len(perros) > 1 else "va"
-    v = [f"{hola} ¿Cómo {va} {de or 'todo'} con el porche? Ya van {sem} semanas, así que seguro ya toca cambiar el repuesto 🌱 ¿Te preparamos {f'el{tam}' if tam else 'uno'}? 💚" if sem >= 2 else
-         f"{hola} ¿Cómo {va} {de or 'todo'} con el porche? 🌱 ¿Te preparamos el repuesto{tam}? 💚",
-         f"{hola} Ya le toca repuesto nuevo {al_porche} 🌱 ¿Te enviamos {f'el{tam}' if tam else 'uno'}? 💚",
-         f"{hola} Pasamos a recordarte que ya es buen momento para cambiar el repuesto {del_porche} 🌿 Si quieres, te lo coordinamos esta semana 💚"]
-    if s.get("tipo") != "primer_repuesto":
-        v.append(f"{hola} Ya va tocando repuesto para {porche} 🌱 Si te sirve, el pack de 3 sale mejor y te olvidas por un tiempo 😉💚")
-    return v
+    hola = f"Hoola {quien}," if quien else "Hoola,"
+    varios = len(perros) > 1
+    suyo = s.get("tipo") == "prepagado" or bool(s.get("pack"))   # ya lo pagó: "su repuesto", para que no crea que lo paga otra vez
+    del_perro = f"el repuesto de {de}" if de else "tu repuesto"
+    feliz = toca_feliz_ano(con, s["cliente_id"], hoy)
+    estado = s.get("estado") or ""
+    if estado.startswith("Lo quiere"):   # escogió el día y es hoy: se confirma, no se le vuelve a preguntar cuándo
+        pide = f"onfirmamos la entrega {'del repuesto de ' + de if de else 'de tu repuesto'} para hoy? 🐶"
+        return [f"{hola} ¡feliz año! 🎉 ¿C{pide}" if feliz else f"{hola} ¿c{pide}"]
+    if estado.startswith("Lo quería"):
+        return [f"{hola} {'¡feliz año! 🎉 N' if feliz else 'n'}os quedó pendiente {del_perro} 🐶 ¿Te lo llevamos hoy o mañana?"]
+    toca = f"a {de} ya {'les' if varios else 'le'} toca" if de else "ya te toca"
+    el_suyo = "el suyo" if de else "el tuyo"
+    textos = [f"{hola} {toca} cambio de repuesto 🐶 Tenemos grama fresca, {f'¿qué día te llevamos {el_suyo}?' if suyo else '¿te hacemos uno esta semana?'}",
+              f"{hola} tenemos grama fresca 🐶 Si quieres {del_perro if de or suyo else 'un repuesto'}, avísanos y te lo hacemos.",
+              f"{hola} guarda este número para cuando {f'{de} necesiten' if varios else f'{de} necesite' if de else 'necesites'} repuesto 🐶 Nos escribes y te lo llevamos."]
+    v = (min(s.get("intento") or 1, len(textos))) - 1
+    textos = textos[v:] + textos[:v]
+    if feliz:
+        necesita = (f"{de} {'necesitan' if varios else 'necesita'} {'su ' if suyo else ''}repuesto" if de else f"necesitas {'tu' if suyo else 'un'} repuesto")
+        arrancan = ARRANCAN_EN_ENERO.get(hoy.year)
+        if arrancan and hoy < arrancan:
+            dia = ("lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo")[arrancan.weekday()] + f" {arrancan.day}"
+            vuelta = f"Nosotros arrancamos este {dia}, así que si {necesita}, avísanos y te lo llevamos esa misma semana 🐶"
+        else:
+            vuelta = f"Ya estamos de vuelta y con grama fresca, así que si {necesita}, avísanos y te lo llevamos 🐶"
+        textos.insert(0, f"{hola} ¡feliz año! 🎉 Esperamos que la {'hayan' if de else 'hayas'} pasado súper. {vuelta}")
+    return textos
 
 
 def mensaje_recuperar(con, cid, dias):

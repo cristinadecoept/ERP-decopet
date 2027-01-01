@@ -3119,7 +3119,7 @@ def _():
         def el_mensaje():
             return next(s_ for s_ in A.seguimientos_pendientes(con) if s_["cliente_id"] == cid)
         vistos = []
-        for intentos in (0, 1, 2, 3):
+        for intentos in (0, 1, 2):
             if intentos:
                 con.execute("INSERT OR REPLACE INTO seguimientos (cliente_id,tipo,clave,resultado,posponer_hasta,intentos) VALUES (?,'primer_repuesto',?,'mensaje',?,?)",
                             (cid, clave, datetime.date.today().isoformat(), intentos))
@@ -3134,12 +3134,12 @@ def _():
             if toca > 1:
                 assert "Andrea" in m[0] and "Milo" in m[0], m[0]
                 assert len(set(m)) == 3, "'Otra versión' ofrece los tres"
-            if toca > 2: assert "mediano" in m[0], m[0]
-        assert len(set(vistos[:4])) == 4, "1º, 2º, 3º y 4º son distintos"
+        assert len(set(vistos)) == 3, "1º, 2º y 3º son distintos"
+        assert vistos[2].startswith("Hoola Andrea, guarda este número"), vistos[2]
         con.close()
 
 
-@prueba("Seguimientos: sin respuesta sale a los 3 días, a la semana y a las 2 semanas; al 4º sin respuesta no sale más. El cobro sigue cada 3 días y corregir no cuenta otro intento")
+@prueba("Seguimientos: sin respuesta sale a los 3 días y a la semana; al 3º sin respuesta no sale más (el Básico, al 4º). El cobro sigue cada 3 días y corregir no cuenta otro intento")
 def _():
     with erp_de_prueba() as c:
         con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
@@ -3152,10 +3152,11 @@ def _():
             return (datetime.date.fromisoformat(r["posponer_hasta"]) - hoy).days if r["posponer_hasta"] else None, r["intentos"]
         assert marcar(clave, "primer_repuesto")[0] == 3
         assert marcar(clave, "primer_repuesto", corrige="1") == (3, 1), "corregir no cuenta otro intento"
-        assert [marcar(clave, "primer_repuesto")[0] for _ in range(3)] == [7, 14, None]
+        assert [marcar(clave, "primer_repuesto")[0] for _ in range(2)] == [7, None]
+        assert [marcar("basico:1:2026-10-01", "basico")[0] for _ in range(4)] == [3, 7, 14, None], "el Básico sigue con 4"
         assert con.execute("SELECT resultado FROM seguimientos WHERE clave=?", (clave,)).fetchone()[0] == "no_responde"
         con.execute("UPDATE seguimientos SET hecho_en='2000-01-01'"); con.commit()
-        assert clave not in {s_["clave"] for s_ in A.seguimientos_pendientes(con)}, "4 mensajes sin respuesta: no sale más"
+        assert clave not in {s_["clave"] for s_ in A.seguimientos_pendientes(con)}, "3 mensajes sin respuesta: no sale más"
         assert [marcar("cobro:1:2026-10-01", "cobro")[0] for _ in range(5)] == [3, 3, 3, 3, 3]
         assert A.estado_seg({"tipo": "cobro", "resultado": "mensaje", "posponer_hasta": "2026-11-04", "intentos": 4}, hoy) == "5º intento"
         con.close()
@@ -3167,35 +3168,28 @@ def _():
     cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Lyndia Perez','Lyndia')").lastrowid
     con.execute("INSERT INTO mascotas (cliente_id,nombre) VALUES (?,'Toby')", (cid,))
     con.execute("INSERT INTO mascotas (cliente_id,nombre) VALUES (?,'Luna')", (cid,))
-    base = {"cliente_id": cid, "tamano": "Grande", "dias": 35, "intento": 2}
-    pack = A.mensajes_repuesto(con, dict(base, tipo="repuesto", pack=True))[0]
-    assert "¿Cómo siguen Toby y Luna?" in pack and "repuesto grande de tu pack" in pack and "Lyndia" in pack, pack
-    pagado = A.mensajes_repuesto(con, dict(base, tipo="prepagado"))[0]
-    assert "repuesto grande que tienes pagado" in pagado, pagado
-    cuarto = A.mensajes_repuesto(con, dict(base, tipo="repuesto", pack=True, intento=4))[0]
-    assert "cuando Toby y Luna necesiten el repuesto grande de tu pack" in cuarto, cuarto
-    normal = A.mensajes_repuesto(con, dict(base, tipo="repuesto", pack=False))[0]
-    assert "pack" not in normal and "pagado" not in normal and "  " not in normal, normal
-    assert "pack" not in A.mensajes_repuesto(con, dict(base, tipo="primer_repuesto"))[0]
+    base = {"cliente_id": cid, "tamano": "Grande", "dias": 35}
+    dia = datetime.date(2027, 2, 10)
+    msj = lambda **x: A.mensajes_repuesto(con, dict(base, **x), dia)
+    assert [msj(tipo="repuesto", intento=n)[0] for n in (1, 2, 3)] == [
+        "Hoola Lyndia, a Toby y Luna ya les toca cambio de repuesto 🐶 Tenemos grama fresca, ¿te hacemos uno esta semana?",
+        "Hoola Lyndia, tenemos grama fresca 🐶 Si quieres el repuesto de Toby y Luna, avísanos y te lo hacemos.",
+        "Hoola Lyndia, guarda este número para cuando Toby y Luna necesiten repuesto 🐶 Nos escribes y te lo llevamos."]
+    for x in (dict(tipo="prepagado"), dict(tipo="repuesto", pack=True)):
+        assert msj(**x)[0].endswith("¿qué día te llevamos el suyo?"), msj(**x)
     # sin nombre, sin perro y sin tamaño la frase sigue bien escrita
     vacio = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('','')").lastrowid
-    for t in A.mensajes_repuesto(con, {"cliente_id": vacio, "tipo": "repuesto", "tamano": "—", "intento": 3}):
-        assert " ," not in t and "  " not in t and " para " not in t.replace(" para ver", "") and "{" not in t, t
-    assert A.mensajes_repuesto(con, {"cliente_id": vacio, "tipo": "repuesto", "tamano": "—", "intento": 2})[1].startswith("¡Buenas!")
-    # nada de malla ni cinta, y el corazón siempre verde
-    todos = " ".join(A.REINTENTOS_OFRECER + A.REINTENTOS_PAGADO).lower()
-    assert not any(x in todos for x in ("malla", "cinta", "❤")), todos
-    # los repuestos se hacen al pedir: no están guardados ni se apartan
-    assert not any(x in todos for x in ("está aquí", "apart", "esperando", "fastidiar", "cariño")), todos
+    todos = [m for c_ in (cid, vacio) for tipo in ("primer_repuesto", "repuesto", "prepagado") for n in (1, 2, 3) for e in ("Pendiente", "Lo quiere hoy", "Lo quería el lun 01/02")
+             for d in (datetime.date(2027, 1, 2), datetime.date(2027, 1, 5), dia) for m in A.mensajes_repuesto(con, {"cliente_id": c_, "tipo": tipo, "tamano": "—", "intento": n, "estado": e}, d)]
+    for m in todos:
+        assert m.startswith(("Hoola Lyndia, ", "Hoola, ")) and " ," not in m and "  " not in m and "{" not in m and "None" not in m, m
+        # nada de malla ni cinta ni huellitas; nunca se dice que está pagado, guardado o apartado; no se pregunta cómo está el perro
+        assert not any(x in m.lower() for x in ("malla", "cinta", "❤", "🐾", "pagad", "está aquí", "apart", "esperando", "cariño", "¿cómo", "semanas")), m
+    assert A.mensajes_repuesto(con, {"cliente_id": vacio, "tipo": "repuesto"}, dia)[0] == "Hoola, ya te toca cambio de repuesto 🐶 Tenemos grama fresca, ¿te hacemos uno esta semana?"
     # el Básico no compra repuestos: esto no le cambia su mensaje
     assert A.mensajes_repuesto(con, dict(base, tipo="basico")) == A.mensajes_repuesto(con, dict(base, tipo="basico", intento=1))
-    # primer intento: lo que se cambia es el repuesto, también en 'Otra versión'
-    primeros = A.mensajes_repuesto(con, dict(base, tipo="repuesto", intento=1))
-    assert not any("grama" in m or "de el " in m for m in primeros), primeros
-    assert "cambiar el repuesto del porche de Toby y Luna" in primeros[2], primeros[2]
-    assert A.mensajes_repuesto(con, dict(base, tipo="repuesto", intento=1))[0].startswith("¡Hola Lyndia! 👋 ¿Cómo van Toby y Luna con el porche? Ya van 5 semanas, así que seguro ya toca cambiar el repuesto 🌱 ¿Te preparamos el grande? 💚")
     assert A.intento_seg(None) == 1
-    assert A.intento_seg({"tipo": "repuesto", "resultado": "mensaje", "posponer_hasta": "2026-11-04", "intentos": 3}) == 4
+    assert A.intento_seg({"tipo": "repuesto", "resultado": "mensaje", "posponer_hasta": "2026-11-04", "intentos": 2}) == 3
     assert A.intento_seg({"tipo": "repuesto", "resultado": "fecha", "posponer_hasta": "2026-11-04", "intentos": 3}) == 1, "dijo qué día lo quiere: no es insistirle"
     con.close()
 
@@ -4636,12 +4630,37 @@ def _():
         con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
         cid = con.execute("INSERT INTO clientes (nombre,nombre_pila,telefono) VALUES ('Cristina Yajuri','Cristina','0414-2168776')").lastrowid
         base = dict(cliente_id=cid, tipo="repuesto", tamano="Mediano", dias=35, intento=1)
-        m = A.mensajes_repuesto(con, dict(base, estado="Lo quiere hoy"))
-        assert m == ["¡Hola Cristina! 👋 Te escribo por el repuesto que nos pediste para esta semana 🌱 ¿Qué día te lo llevamos? 💚"], m
-        m = A.mensajes_repuesto(con, dict(base, estado="Lo quiere hoy", pack=True))
-        assert "repuesto que tienes pagado, que nos pediste" in m[0], m
-        m = A.mensajes_repuesto(con, dict(base, estado="Pendiente"))
-        assert "nos pediste" not in m[0] and "¿Te preparamos" in m[0], "si no lo pidió, sigue el de ofrecer"
+        dia = datetime.date(2027, 2, 10)
+        con.execute("INSERT INTO mascotas (cliente_id,nombre) VALUES (?,'Toby')", (cid,)); con.commit()
+        # escogió el día: se confirma, no se le pregunta otra vez cuándo (Cristina, 1 ene 2027)
+        for x in ({}, {"pack": True}):
+            m = A.mensajes_repuesto(con, dict(base, estado="Lo quiere hoy", **x), dia)
+            assert m == ["Hoola Cristina, ¿confirmamos la entrega del repuesto de Toby para hoy? 🐶"], m
+        m = A.mensajes_repuesto(con, dict(base, estado="Lo quería el lun 08/02"), dia)
+        assert m == ["Hoola Cristina, nos quedó pendiente el repuesto de Toby 🐶 ¿Te lo llevamos hoy o mañana?"], m
+        m = A.mensajes_repuesto(con, dict(base, estado="Pendiente"), dia)
+        assert "confirmamos" not in m[0] and "¿te hacemos uno" in m[0], "si no lo pidió, sigue el de ofrecer"
+        con.close()
+
+
+@prueba("Seguimientos: del 1 al 5 de enero el mensaje abre con el feliz año, una sola vez por cliente")
+def _():
+    con = base_limpia()
+    cid = con.execute("INSERT INTO clientes (nombre,nombre_pila) VALUES ('Carmen Rojas','Carmen')").lastrowid
+    con.execute("INSERT INTO mascotas (cliente_id,nombre) VALUES (?,'Toby')", (cid,))
+    m = lambda d, **x: A.mensajes_repuesto(con, dict({"cliente_id": cid, "tipo": "repuesto", "intento": 1}, **x), datetime.date(2027, 1, d))[0]
+    arranca = "Hoola Carmen, ¡feliz año! 🎉 Esperamos que la hayan pasado súper. Nosotros arrancamos este lunes 4, así que si Toby necesita repuesto, avísanos y te lo llevamos esa misma semana 🐶"
+    vuelta = "Hoola Carmen, ¡feliz año! 🎉 Esperamos que la hayan pasado súper. Ya estamos de vuelta y con grama fresca, así que si Toby necesita repuesto, avísanos y te lo llevamos 🐶"
+    assert [m(d) for d in (1, 3, 4, 5)] == [arranca, arranca, vuelta, vuelta], m(1)
+    assert "feliz año" not in m(6)
+    assert "si Toby necesita su repuesto" in m(1, tipo="prepagado")
+    assert m(2, estado="Lo quiere hoy") == "Hoola Carmen, ¡feliz año! 🎉 ¿Confirmamos la entrega del repuesto de Toby para hoy? 🐶"
+    # le escribieron en diciembre: todavía le toca el saludo; ya le escribieron este año: no se repite
+    con.execute("INSERT INTO seguimientos (cliente_id,tipo,clave,resultado,hecho_en) VALUES (?,'repuesto','x','mensaje','2026-12-30 10:00:00')", (cid,))
+    assert m(5, intento=2) == vuelta
+    con.execute("UPDATE seguimientos SET hecho_en='2027-01-01 10:00:00'")
+    assert m(5, intento=2).startswith("Hoola Carmen, tenemos grama fresca 🐶"), m(5, intento=2)
+    con.close()
 
 
 @prueba("Seguimiento del Básico: el WhatsApp invita a pasarse a la Versión PRO (el Básico no lleva repuesto), en Inicio y en Seguimientos")
