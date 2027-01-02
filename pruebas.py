@@ -5836,6 +5836,42 @@ def _():
         assert "deliv" not in js and "dl" not in js, "el delivery no va por Cashea"
 
 
+@prueba("Gastos: en qué se fue más, filtros que se suman, comparación con el mes anterior y borrar sin perder el filtro")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("DELETE FROM abonos_produccion"); con.execute("DELETE FROM gastos")
+        cajas = [r[:] for r in con.execute("SELECT id, nombre FROM cuentas WHERE activa=1 ORDER BY id LIMIT 2")]
+        def g(f, m, cat, sub, prov, desc, caja=0):
+            return con.execute("""INSERT INTO gastos (fecha,monto_usd,monto_real,moneda,categoria,subcategoria,proveedor,descripcion,cuenta_id) VALUES (?,?,?,'USD',?,?,?,?,?)""",
+                               (f, m, m, cat, sub, prov, desc, cajas[caja][0])).lastrowid
+        g("2025-10-05", 40, "Vehículo", "Gasolina", "Bomba", "oct gasolina")
+        g("2025-11-03", 100, "Vehículo", "Gasolina", "Bomba", "gaso uno"); g("2025-11-20", 50, "Vehículo", "Mantenimiento", "Taller Ávila", "aceite", 1)
+        g("2025-11-21", 500, "Equipo", "Adelanto", "Vico", "adelanto equipo"); borrar = g("2025-11-22", 30, "Despachadores", "Adelanto", "Ingri", "adelanto desp"); g("2025-11-23", 7, "Vehículo", None, None, "sin nada")
+        con.commit(); sesion_de(c, "admin")
+        ver = lambda **k: c.get("/finanzas/gastos", params=k).text
+        nombres = lambda p: [html.unescape(re.sub(r"<.*", "", x, flags=re.S)).strip() for x in re.findall(r'class="cf-nom">(.*?)</span>', p, re.S)]
+        total = lambda p: re.sub(r"<[^>]*>", "", re.search(r'gx-total">(.*?)</b>', p, re.S)[1]).strip()
+        p = ver(mes="2025-11")
+        assert nombres(p) == ["Equipo", "Vehículo", "Despachadores"], "de mayor a menor"
+        assert total(p) == A.fmt_usd(687), total(p)
+        assert "▲" in p and "noviembre 2025" in p and "octubre" in p, "compara con el mes anterior"
+        p = ver(mes="2025-11", categoria="Vehículo")
+        assert nombres(p) == ["Gasolina", "Mantenimiento", "Sin detalle"] and total(p) == A.fmt_usd(157), nombres(p)
+        assert "adelanto equipo" not in p and A.fmt_usd(117) in p, "157 contra 40 de octubre"
+        assert total(ver(mes="2025-11", categoria="Vehículo", detalle="Sin detalle")) == A.fmt_usd(7)
+        assert total(ver(mes="2025-11", categoria="Vehículo", caja=cajas[1][1])) == A.fmt_usd(50), "los filtros se suman"
+        assert total(ver(mes="2025-11", proveedor="taller avila")) == A.fmt_usd(50)
+        p = ver(mes="2025-11", por="detalle"); assert nombres(p).count("Adelanto") == 2, "el adelanto de Equipo no se mezcla con el de Despachadores"
+        assert total(ver(anio="2025", todo="1")) == A.fmt_usd(727) and total(ver(mes="2025-11", semana="1")) == A.fmt_usd(100)
+        assert total(ver(q="AVILA")) == A.fmt_usd(50), "el buscador mira todos los meses, sin importar tildes"
+        p = ver(mes="2025-11", orden="monto"); assert p.index("adelanto equipo") < p.index("gaso uno") < p.index("adelanto desp"), "los más grandes primero"
+        r = c.post(f"/finanzas/gastos/{borrar}/borrar", data={"volver": "/finanzas/gastos?mes=2025-11&categoria=Despachadores"}, follow_redirects=False)
+        assert r.headers["location"] == "/finanzas/gastos?mes=2025-11&categoria=Despachadores", "al borrar se queda en lo que estaba viendo"
+        assert c.get("/finanzas/gastos?mes=basura&anio=xx&por=nada&semana=9").status_code == 200
+        con.close()
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")

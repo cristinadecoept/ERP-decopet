@@ -1901,3 +1901,12 @@ html.oscuro .sem-cab em.sube{background:#1d3a2a;color:#8fd3ab}html.oscuro .sem-c
 .mi-plata .mp-f{display:flex;gap:6px;margin-top:8px}.mi-plata .mp-f input{flex:1;min-width:0}
 .mi-plata .mp-ver b{color:var(--verde-osc)}
 .mi-plata .mp-felic{font-weight:600;color:var(--verde-osc);margin:6px 0 2px;font-size:14px}
+
+/* ---- Gastos: en qué se fue la plata (cada barra se toca para entrar) */
+.gx-cab{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px}.gx-total{font-size:32px;line-height:1.1;letter-spacing:-.03em}.gx-por{margin:0}
+.gx .cf-barras{gap:2px}.gx .cf-fila{grid-template-columns:230px 1fr 40px 100px 92px;color:inherit;text-decoration:none;padding:6px 8px;margin:0 -8px;border-radius:8px}.gx a.cf-fila[href]:hover{background:var(--fondo)}
+.gx .cf-nom{color:var(--tinta)}.gx .cf-track{display:block}.gx-pct,.gx-dif{text-align:right;white-space:nowrap}.gx-sube,.mini.gx-sube{color:#b45a1c}.gx-baja,.mini.gx-baja{color:var(--verde)}html.oscuro .gx-sube{color:#f0a877}
+.gx-meses{align-items:center;gap:6px}.gx-meses .chip{padding:0 10px}.gx-filtros select{max-width:190px;text-overflow:ellipsis}
+.gx-mas>summary{cursor:pointer;padding:8px 0}
+@media (max-width:720px){.gx .cf-fila{grid-template-columns:minmax(0,1fr) auto auto;row-gap:5px}.gx .cf-nom{grid-column:1;grid-row:1}.gx .gx-pct{grid-column:2;grid-row:1}.gx .cf-val{grid-column:3;grid-row:1}.gx .cf-fila .cf-track{grid-column:1/3;grid-row:2;align-self:center}.gx .gx-dif{grid-column:3;grid-row:2}}
+@media (max-width:720px){.barra-f.gx-filtros{display:grid;grid-template-columns:1fr 1fr}.gx-filtros .bf-sel{min-width:0;padding-left:10px}.gx-filtros .bf-sel select{min-width:0;padding-right:16px}.gx-meses{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding:2px 16px 6px 2px}.gx-meses>*{flex:none}.gx-por{gap:4px}.gx-por .chip{padding:0 9px}}

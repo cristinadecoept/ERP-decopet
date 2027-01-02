@@ -4172,39 +4172,84 @@ def agrupar_pagos_produccion(con, rows):
     return out
 
 
+SIN_DETALLE = "Sin detalle"
+
+
+def grupos_gastos(rows, antes, por):
+    """En qué se fue la plata: suma los gastos por categoría, detalle, proveedor o caja, de mayor a menor, con lo del período anterior.
+    El detalle va con su categoría: 'Adelanto' es una cosa en Equipo y otra en Despachadores."""
+    clave = {"categoria": lambda g: (g["categoria"], ""), "detalle": lambda g: (g["subcategoria"] or SIN_DETALLE, g["categoria"]),
+             "proveedor": lambda g: ((g["proveedor"] or "").strip() or "Sin proveedor", ""), "caja": lambda g: (g["cuenta"] or "Sin caja", "")}[por]
+    out = {}
+    for lista, campo in ((rows, "monto"), (antes, "antes")):
+        for g in lista:
+            n, de = clave(g); k = (plano(n), de)   # 'Meta' y 'meta' son el mismo
+            x = out.setdefault(k, {"nombre": n, "de": de, "monto": 0.0, "antes": 0.0, "n": 0})
+            x[campo] += g["monto_usd"]; x["n"] += campo == "monto"
+    total = sum(x["monto"] for x in out.values())
+    for x in out.values(): x["pct"] = round(x["monto"] / total * 100) if total else 0; x["cambio"] = round(x["monto"] - x["antes"], 2)
+    return sorted((x for x in out.values() if x["n"]), key=lambda x: -x["monto"])
+
+
 @app.get("/finanzas/gastos", response_class=HTMLResponse)
-def gastos(request: Request, mes: str = "", categoria: str = "", vista: str = "semana", semana: str = "", anio: str = "", q: str = "", con=Depends(db)):
+def gastos(request: Request, mes: str = "", categoria: str = "", detalle: str = "", proveedor: str = "", caja: str = "", por: str = "", orden: str = "",
+           semana: str = "", anio: str = "", todo: str = "", q: str = "", con=Depends(db)):
+    """Gastos: primero en qué se fue la plata (barras que se tocan para entrar) y debajo la lista (Cristina, 2 ene 2027)."""
     if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
     hoy_d = datetime.date.today()
-    if anio and not mes: mes = f"{anio}-{hoy_d.month:02d}" if anio == str(hoy_d.year) else f"{anio}-01"
-    mes = mes or hoy_d.strftime("%Y-%m"); anio = mes[:4]
-    tot_mes = {r[0]: r[1] for r in con.execute("SELECT substr(fecha,6,2), SUM(monto_usd) FROM gastos WHERE substr(fecha,1,4)=? GROUP BY 1", (anio,))}
-    anios = sorted({r[0] for r in con.execute("SELECT DISTINCT substr(fecha,1,4) FROM gastos")} | {str(hoy_d.year)}, reverse=True)
-    sql = "SELECT g.*, cu.nombre cuenta, u.nombre usuario FROM gastos g LEFT JOIN cuentas cu ON cu.id=g.cuenta_id LEFT JOIN usuarios u ON u.id=g.usuario_id WHERE substr(g.fecha,1,7)=?"; args = [mes]
-    if categoria: sql += " AND g.categoria=?"; args.append(categoria)
-    rows = agrupar_pagos_produccion(con, [dict(r) for r in con.execute(sql + " ORDER BY g.fecha DESC, g.id DESC", args)])
-    # semana del mes (1..5) para agrupar como en el Excel de Cristina
-    semanas = {}
-    for r in rows:
-        d = datetime.date.fromisoformat(r["fecha"]); n = (d.day - 1) // 7 + 1
-        semanas.setdefault(n, {"n": n, "desde": d.replace(day=(n - 1) * 7 + 1), "gastos": [], "total": 0.0})
-        semanas[n]["gastos"].append(r); semanas[n]["total"] += r["monto_usd"]
-    tot_semanas = {k: v["total"] for k, v in semanas.items()}
-    if semana: semanas = {k: v for k, v in semanas.items() if str(k) == semana}; rows = [r for r in rows if str((datetime.date.fromisoformat(r["fecha"]).day - 1) // 7 + 1) == semana]
-    semanas = [semanas[k] for k in sorted(semanas, reverse=True)]
-    if q.strip():   # el buscador de arriba: busca en todos los meses por concepto, proveedor, categoría o nota
-        like = f"%{q.strip()}%"
-        rows = agrupar_pagos_produccion(con, [dict(r) for r in con.execute("""SELECT g.*, cu.nombre cuenta, u.nombre usuario FROM gastos g LEFT JOIN cuentas cu ON cu.id=g.cuenta_id
-                    LEFT JOIN usuarios u ON u.id=g.usuario_id WHERE g.descripcion LIKE ? OR g.proveedor LIKE ? OR g.categoria LIKE ? OR g.subcategoria LIKE ? OR g.notas LIKE ?
-                    ORDER BY g.fecha DESC, g.id DESC""", (like,) * 5)])
-        semanas = [{"n": 0, "desde": None, "gastos": rows, "total": sum(r["monto_usd"] for r in rows)}] if rows else []
-    por_cat = con.execute("SELECT categoria, SUM(monto_usd) monto, COUNT(*) n FROM gastos WHERE substr(fecha,1,7)=? GROUP BY 1 ORDER BY 2 DESC", (mes,)).fetchall()
-    cats = json.loads(con.execute("SELECT valor FROM config WHERE clave='categorias_gasto'").fetchone()[0])
-    cuentas = con.execute("SELECT * FROM cuentas WHERE activa=1 ORDER BY orden").fetchall()
-    meses = [r[0] for r in con.execute("SELECT DISTINCT substr(fecha,1,7) FROM gastos ORDER BY 1 DESC")]
-    if mes not in meses: meses.insert(0, mes)
-    return render(request, "gastos.html", seccion="gastos", q=q, busqueda=q, gastos=rows, semanas=semanas, por_cat=por_cat, total=sum(r["monto"] for r in por_cat), cats=cats, cuentas=cuentas, mes=mes, meses=meses, tasa=tasa_hoy(con), categoria=categoria, vista=vista,
-                  semana=semana, anio=anio, anios=anios, tot_mes=tot_mes, tot_semanas=tot_semanas, MESES_N=MESES_N)
+    if not re.fullmatch(r"20\d\d-(0[1-9]|1[0-2])", mes): mes = ""
+    if not re.fullmatch(r"20\d\d", anio): anio = ""
+    if anio and not mes: mes = f"{anio}-{hoy_d.month:02d}" if anio == str(hoy_d.year) else f"{anio}-{'12' if int(anio) < hoy_d.year else '01'}"
+    mes = mes or hoy_d.strftime("%Y-%m"); anio = mes[:4]; q = q.strip()
+    todo = "1" if todo else ""; semana = semana if semana in ("1", "2", "3", "4", "5") and not todo else ""
+    todos = [dict(r) for r in con.execute("""SELECT g.*, cu.nombre cuenta, u.nombre usuario FROM gastos g LEFT JOIN cuentas cu ON cu.id=g.cuenta_id
+                                             LEFT JOIN usuarios u ON u.id=g.usuario_id ORDER BY g.fecha DESC, g.id DESC""")]
+    sem = lambda f: str((int(f[8:10]) - 1) // 7 + 1)
+    # el período de antes, para saber si subió; si el de ahora va por la mitad, se compara hasta el mismo día
+    if todo:
+        en = lambda f: f[:4] == anio
+        corte = hoy_d.strftime("%m-%d") if anio == str(hoy_d.year) else "12-31"
+        en_antes = lambda f: f[:4] == str(int(anio) - 1) and f[5:10] <= corte
+        antes_txt = str(int(anio) - 1)
+    else:
+        previo = (datetime.date(int(anio), int(mes[5:]), 1) - datetime.timedelta(days=1)).strftime("%Y-%m")
+        en = lambda f: f[:7] == mes and (not semana or sem(f) == semana)
+        corte = hoy_d.day if mes == hoy_d.strftime("%Y-%m") else 31
+        en_antes = lambda f: f[:7] == previo and int(f[8:10]) <= corte and (not semana or sem(f) == semana)
+        antes_txt = MESES_N[int(previo[5:]) - 1]
+    parcial = (anio == str(hoy_d.year)) if todo else (mes == hoy_d.strftime("%Y-%m"))
+    if q:   # el buscador de arriba busca en todos los meses
+        qq = plano(q); halla = lambda g: qq in plano(" ".join(str(g[k] or "") for k in ("descripcion", "proveedor", "categoria", "subcategoria", "notas")))
+        periodo, previos = [g for g in todos if halla(g)], []
+    else:
+        periodo, previos = [g for g in todos if en(g["fecha"])], [g for g in todos if en_antes(g["fecha"])]
+    def pasa(g):
+        return ((not categoria or g["categoria"] == categoria) and (not detalle or (g["subcategoria"] or SIN_DETALLE) == detalle)
+                and (not proveedor or plano((g["proveedor"] or "").strip() or "Sin proveedor") == plano(proveedor)) and (not caja or (g["cuenta"] or "Sin caja") == caja))
+    rows, antes = [g for g in periodo if pasa(g)], [g for g in previos if pasa(g)]
+    # al entrar a una categoría se ve su detalle; al entrar a un detalle, a quién se le pagó
+    por = por if por in ("categoria", "detalle", "proveedor", "caja") else "proveedor" if detalle else "detalle" if categoria else "categoria"
+    grupos = grupos_gastos(rows, antes, por); total = round(sum(g["monto_usd"] for g in rows), 2); total_antes = round(sum(g["monto_usd"] for g in antes), 2)
+    lista = agrupar_pagos_produccion(con, rows)
+    if orden == "monto": bloques = [{"titulo": "Del más grande al más pequeño", "gastos": sorted(lista, key=lambda g: -g["monto_usd"])}] if lista else []
+    else:
+        bloques = {}
+        for g in lista:
+            if q or todo: k, titulo = g["fecha"][:7], f"{MESES_N[int(g['fecha'][5:7]) - 1].capitalize()} {g['fecha'][:4]}"
+            else: k, titulo = sem(g["fecha"]), f"Semana {sem(g['fecha'])}"
+            bloques.setdefault(k, {"titulo": titulo, "gastos": []})["gastos"].append(g)
+        bloques = [bloques[k] for k in sorted(bloques, reverse=True)]
+    for b in bloques: b["total"] = round(sum(g["monto_usd"] for g in b["gastos"]), 2)
+    opciones = lambda valores, elegido: sorted({v for v in valores if v} | ({elegido} if elegido else set()), key=plano)
+    de_cat = [g for g in periodo if not categoria or g["categoria"] == categoria]
+    provs = {plano(g["proveedor"].strip()): g["proveedor"].strip() for g in de_cat if (g["proveedor"] or "").strip()}
+    filtros = {"categoria": opciones((g["categoria"] for g in periodo), categoria), "detalle": opciones((g["subcategoria"] or SIN_DETALLE for g in de_cat), detalle) if categoria else [],
+               "proveedor": opciones([v for k, v in provs.items() if k != plano(proveedor)], proveedor), "caja": opciones((g["cuenta"] for g in periodo), caja)}
+    actual = dict(mes=mes, todo=todo, semana=semana, categoria=categoria, detalle=detalle, proveedor=proveedor, caja=caja, por=request.query_params.get("por", ""), orden=orden, q=q)
+    def enlace(**k): return "/finanzas/gastos?" + urlencode({a: b for a, b in {**actual, **k}.items() if b})
+    anios = sorted({g["fecha"][:4] for g in todos} | {str(hoy_d.year), anio}, reverse=True)
+    return render(request, "gastos.html", seccion="gastos", q=q, bloques=bloques, grupos=grupos, por=por, total=total, total_antes=total_antes, antes_txt=antes_txt, parcial=parcial,
+                  filtros=filtros, actual=actual, enlace=enlace, hay_filtro=bool(categoria or detalle or proveedor or caja or semana), mes=mes, anio=anio, anios=anios, todo=todo, semana=semana, orden=orden, MESES_N=MESES_N)
 
 
 @app.post("/finanzas/gastos")
@@ -4222,11 +4267,11 @@ async def gasto_crear(request: Request, con=Depends(db)):
 
 
 @app.post("/finanzas/gastos/{gid}/borrar")
-def gasto_borrar(request: Request, gid: int, con=Depends(db)):
+def gasto_borrar(request: Request, gid: int, volver: str = Form(""), con=Depends(db)):
     if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
     g = con.execute("SELECT fecha, categoria, subcategoria, proveedor FROM gastos WHERE id=?", (gid,)).fetchone(); con.execute("DELETE FROM gastos WHERE id=?", (gid,)); con.commit()
     if g and g["categoria"] == "Despachadores" and g["subcategoria"] == "Adelanto" and g["proveedor"]: deshacer_adelanto(con, g["proveedor"].strip())
-    return RedirectResponse(f"/finanzas/gastos?mes={g['fecha'][:7] if g else ''}", status_code=303)
+    return RedirectResponse(volver_seguro(volver) or f"/finanzas/gastos?mes={g['fecha'][:7] if g else ''}", status_code=303)
 
 
 @app.get("/revision", response_class=HTMLResponse)
