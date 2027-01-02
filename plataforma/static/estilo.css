@@ -1910,3 +1910,7 @@ html.oscuro .sem-cab em.sube{background:#1d3a2a;color:#8fd3ab}html.oscuro .sem-c
 .gx-mas>summary{cursor:pointer;padding:8px 0}
 @media (max-width:720px){.gx .cf-fila{grid-template-columns:minmax(0,1fr) auto auto;row-gap:5px}.gx .cf-nom{grid-column:1;grid-row:1}.gx .gx-pct{grid-column:2;grid-row:1}.gx .cf-val{grid-column:3;grid-row:1}.gx .cf-fila .cf-track{grid-column:1/3;grid-row:2;align-self:center}.gx .gx-dif{grid-column:3;grid-row:2}}
 @media (max-width:720px){.barra-f.gx-filtros{display:grid;grid-template-columns:1fr 1fr}.gx-filtros .bf-sel{min-width:0;padding-left:10px}.gx-filtros .bf-sel select{min-width:0;padding-right:16px}.gx-meses{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-right:-16px;padding:2px 16px 6px 2px}.gx-meses>*{flex:none}.gx-por{gap:4px}.gx-por .chip{padding:0 9px}}
+/* Analítica: las dos comparaciones juntas (el año pasado y el mes anterior) */
+.an-tiles .tile>i.an-vs{margin-top:6px;letter-spacing:-.01em}.an-tiles .tile>i.an-vs+i.an-vs{margin-top:4px}.an-l-pasado{background:var(--naranja)}.an-p-antes.an-p-pasado{stroke:var(--naranja)}
+@media (max-width:720px){.an-tiles{grid-template-columns:1fr 1fr}.an-tiles .tile{padding:14px}.an-tiles .tile>b{font-size:25px}}
+.an-tiles .an-vs .an-var{padding:1px 6px;margin-right:1px;font-size:11px}.an-tiles .tile>i.an-vs{font-size:11.5px}

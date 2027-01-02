@@ -1,28 +1,31 @@
 {% extends "base.html" %}{% block titulo %}Analítica · Decopet{% endblock %}{% block cuerpo %}
 {% macro barra(v, mx, c='') %}<div class="an-barra {{ c }}"><i style="width:{{ ((v / mx * 100) if mx else 0)|round(1) }}%"></i></div>{% endmacro %}
 {% macro flecha(p) %}{% if p is not none %}<span class="an-var {{ 'sube' if p > 0 else ('baja' if p < 0 else '') }}">{{ '↑' if p > 0 else ('↓' if p < 0 else '=') }} {{ p|abs }} %</span>{% endif %}{% endmacro %}
-<div class="fila-titulo"><div><h1>Analítica</h1><div class="sub">Cómo le fue al mes, comparado con el anterior</div></div>
+{% macro vs(k, dinero=false) %}{% for c in contra if c.b[k] is not none %}<i class="an-vs">{{ flecha(c.comp[k]) }} {{ c.txt }}: {{ c.b[k]|usd if dinero else c.b[k] }}</i>{% endfor %}{% endmacro %}
+<div class="fila-titulo"><div><h1>Analítica</h1>{% if al_dia %}<div class="sub">{% if al_dia > 1 %}Del 1 al {{ al_dia }}{% else %}El día 1{% endif %} de cada mes</div>{% endif %}</div>
  <div class="an-mes"><a class="btn sec chico" href="/analitica?mes={{ mes_ant }}">‹</a><b>{{ mes_txt }}</b>{% if mes_sig %}<a class="btn sec chico" href="/analitica?mes={{ mes_sig }}">›</a>{% else %}<span class="btn sec chico" style="opacity:.35">›</span>{% endif %}</div></div>
 
 {# ---------- 1 · Cómo le fue al mes #}
 <div class="tiles an-tiles">
- <div class="tile an-hero"><b>{{ am.ventas|usd }}</b><span>Ventas</span><i>{{ flecha(comp.ventas) }} {{ antes_txt }} {{ bm.ventas|usd }}</i></div>
- <div class="tile"><b>{{ am.pedidos }}</b><span>Órdenes</span><i>{{ flecha(comp.pedidos) }} {{ antes_txt }} {{ bm.pedidos }}</i></div>
- <div class="tile"><b>{{ am.ticket|usd }}</b><span>Ticket promedio</span><i>{{ flecha(comp.ticket) }} {{ antes_txt }} {{ bm.ticket|usd }}</i></div>
+ <div class="tile an-hero"><b>{{ am.ventas|usd }}</b><span>Ventas</span>{{ vs('ventas', true) }}</div>
+ <div class="tile"><b>{{ am.pedidos }}</b><span>Órdenes</span>{{ vs('pedidos') }}</div>
+ <div class="tile"><b>{{ am.ticket|usd }}</b><span>Ticket promedio</span>{{ vs('ticket', true) }}</div>
  <div class="tile"><b>{{ am.clientes }}</b><span>Clientes que compraron</span><i>{{ am.nuevos }} nuevo{{ 's' if am.nuevos != 1 }} · {{ am.repiten }} repite{{ 'n' if am.repiten != 1 }}</i></div>
 </div>
 
-{# ---------- Ventas acumuladas día a día, contra el mes anterior #}
+{# ---------- Ventas acumuladas día a día, contra el año pasado y el mes anterior #}
 <div class="an-gm">
-{% if graf.este or graf.antes %}<div class="tarjeta an-graf">
+{% if graf.este or graf.antes or graf.pasado %}<div class="tarjeta an-graf">
  <div class="an-graf-t"><h3>Ventas día a día</h3>
   <div class="an-ley"><span><i class="an-l-este"></i>{{ mes_txt.split(' ')[0] }}{% if graf.ultimo %} · <b>{{ graf.ultimo.acum|usd }}</b> al día {{ graf.ultimo.dia }}{% endif %}</span>
+  {% if graf.pasado %}<span><i class="an-l-pasado"></i>{{ graf.mes_pasado|capitalize }} · {{ graf.pasado_mismo_dia|usd }}{% if graf.ultimo %} al día {{ graf.ultimo.dia }}{% endif %}</span>{% endif %}
   <span><i class="an-l-antes"></i>{{ graf.mes_antes|capitalize }} · {{ graf.antes_mismo_dia|usd }}{% if graf.ultimo %} al día {{ graf.ultimo.dia }}{% endif %}</span></div></div>
  <div class="an-plot">
   <div class="an-y"><span>{{ graf.techo|usd }}</span><span>{{ (graf.techo / 2)|usd }}</span><span>$0</span></div>
   <div class="an-lienzo">
    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
     <line x1="0" y1="0" x2="100" y2="0" class="an-guia"/><line x1="0" y1="50" x2="100" y2="50" class="an-guia"/><line x1="0" y1="100" x2="100" y2="100" class="an-guia"/>
+    {% if graf.linea_pasado %}<polyline points="{{ graf.linea_pasado }}" class="an-p-antes an-p-pasado"/>{% endif %}
     {% if graf.linea_antes %}<polyline points="{{ graf.linea_antes }}" class="an-p-antes"/>{% endif %}
     {% if graf.area %}<polygon points="{{ graf.area }}" class="an-p-area"/><polyline points="{{ graf.linea }}" class="an-p-este"/>{% endif %}
     {% for x in graf.este %}<rect x="{{ ((x.dia - 1.5) / (graf.n - 1) * 100)|round(2) }}" y="0" width="{{ (100 / (graf.n - 1))|round(2) }}" height="100" class="an-col-h"><title>{{ x.dia }} · vendido ese día {{ x.v|usd }} · acumulado {{ x.acum|usd }}</title></rect>{% endfor %}
@@ -110,10 +113,10 @@
 <h2 class="seccion-t">Repuestos y packs</h2>
 <div class="tiles an-tiles">
  <a class="tile" href="/miembros?nuevos={{ mes_act }}" style="text-decoration:none;color:inherit"><b>{{ am.pro_total }}</b><span>Miembros PRO</span><i>{{ am.pro_nuevos }} nuevo{{ 's' if am.pro_nuevos != 1 }} este mes · <u>ver quiénes</u></i></a>
- <div class="tile"><b>{{ am.rep_clientes }}</b><span>Clientes que compraron repuesto</span><i>{{ am.rep_unidades }} repuesto{{ 's' if am.rep_unidades != 1 }} · {{ flecha(comp.rep_clientes) }} {{ antes_txt }} {{ bm.rep_clientes }}</i></div>
- <div class="tile"><b>{{ am.pack_clientes }}</b><span>Clientes que compraron pack</span><i>{{ am.packs }} pack{{ 's' if am.packs != 1 }} · {{ flecha(comp.pack_clientes) }} {{ antes_txt }} {{ bm.pack_clientes }}</i></div>
- <div class="tile"><b>{{ am.prepagados }}</b><span>Repuestos dejados pagados</span><i>para entregar después · {{ antes_txt }} {{ bm.prepagados }}</i></div>
- <div class="tile"><b>{{ am.entregas_rep }}</b><span>Entregas de repuesto hechas</span><i>de packs y prepagados · {{ antes_txt }} {{ bm.entregas_rep }}</i></div>
+ <div class="tile"><b>{{ am.rep_clientes }}</b><span>Clientes que compraron repuesto</span><i>{{ am.rep_unidades }} repuesto{{ 's' if am.rep_unidades != 1 }}</i>{{ vs('rep_clientes') }}</div>
+ <div class="tile"><b>{{ am.pack_clientes }}</b><span>Clientes que compraron pack</span><i>{{ am.packs }} pack{{ 's' if am.packs != 1 }}</i>{{ vs('pack_clientes') }}</div>
+ <div class="tile"><b>{{ am.prepagados }}</b><span>Repuestos dejados pagados</span><i>para entregar después</i>{% for c in contra if c.b.prepagados is not none %}<i class="an-vs">{{ c.txt }}: {{ c.b.prepagados }}</i>{% endfor %}</div>
+ <div class="tile"><b>{{ am.entregas_rep }}</b><span>Entregas de repuesto hechas</span><i>de packs y prepagados</i>{% for c in contra if c.b.entregas_rep is not none %}<i class="an-vs">{{ c.txt }}: {{ c.b.entregas_rep }}</i>{% endfor %}</div>
 </div>
 
 {# ---------- 2 · De dónde vinieron las ventas #}

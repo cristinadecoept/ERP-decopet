@@ -9754,28 +9754,29 @@ def referidos(request: Request, con=Depends(db)):
 @app.get("/analitica", response_class=HTMLResponse)
 def analitica(request: Request, mes: str = "", con=Depends(db)):
     """El cierre de un mes: cuánto se vendió, de dónde vino, qué se vendió y cuánta gente pide repuestos y packs.
-    Cada número se compara con el mes anterior. La plata fina (costos, gastos, resultado) vive en Finanzas."""
+    Cada número se compara con el mismo mes del año pasado y con el mes anterior, las dos a la vez: diciembre siempre es el
+    mejor y enero contra diciembre solo salía perdiendo (Cristina, 2 ene 2027). La plata fina (costos, gastos, resultado) vive en Finanzas."""
     if not solo_admin(request): return RedirectResponse("/operaciones", status_code=303)
     hoy = datetime.date.today()
     try: m0 = datetime.date.fromisoformat((mes or hoy.strftime("%Y-%m")) + "-01")
     except ValueError: m0 = hoy.replace(day=1)
-    ant = (m0 - datetime.timedelta(days=1)).replace(day=1)
+    previo = (m0 - datetime.timedelta(days=1)).replace(day=1); pasado = m0.replace(year=m0.year - 1)
     sig = (m0 + datetime.timedelta(days=32)).replace(day=1)
     # el mes en curso va por la mitad: se compara con el mismo tramo del anterior (1 al 14 de octubre si hoy es 14 de noviembre),
     # no con el mes anterior entero, que siempre saldría más alto (Cristina, 14 nov)
     en_curso = m0 == hoy.replace(day=1)
-    a, b = resumen_mes(con, m0), resumen_mes(con, ant, hoy.day if en_curso else None)
-    ult_ant = (m0 - datetime.timedelta(days=1)).day
-    antes_txt = f"1–{min(hoy.day, ult_ant)} {MESES_N[ant.month - 1][:3]}" if en_curso else "antes"
-    def var(x, y):   # cuánto cambió frente al mes anterior
+    a = resumen_mes(con, m0); hasta_dia = hoy.day if en_curso else None
+    def var(x, y):   # cuánto cambió frente al mes con el que se compara
         if not y: return None
         return round((x - y) / y * 100)
-    comp = {k: var(a[k], b[k]) for k in ("ventas", "pedidos", "ticket", "clientes", "nuevos", "repiten", "rep_clientes", "rep_unidades", "pack_clientes", "packs")}
+    contra = [{"txt": txt, "b": b, "comp": {k: var(a[k], b[k]) for k in ("ventas", "pedidos", "ticket", "rep_clientes", "pack_clientes")}}
+              for txt, b in ((f"{MESES_N[pasado.month - 1][:3]} {pasado.year}", resumen_mes_pasado(con, pasado, hasta_dia)), (MESES_N[previo.month - 1][:3], resumen_mes(con, previo, hasta_dia)))]
     fin_mes = min(hoy, sig - datetime.timedelta(days=1))
     cumples_r = resultado_cumples(con, m0.isoformat(), fin_mes.isoformat())
-    return render(request, "analitica.html", seccion="analitica", am=a, bm=b, comp=comp, antes_txt=antes_txt, cumples_r=cumples_r, graf=grafica_ventas_mes(con, m0, ant, hoy),
+    return render(request, "analitica.html", seccion="analitica", am=a, contra=contra, al_dia=hasta_dia, cumples_r=cumples_r,
+                  graf=grafica_ventas_mes(con, m0, previo, hoy, pasado),
                   mes_act=m0.strftime("%Y-%m"), mapa_ciudades=datos_mapa(con, m0.isoformat(), (sig - datetime.timedelta(days=1)).isoformat())["ciudades"],
-                  mes_txt=f"{MESES_N[m0.month - 1].capitalize()} {m0.year}", mes_ant=ant.strftime("%Y-%m"),
+                  mes_txt=f"{MESES_N[m0.month - 1].capitalize()} {m0.year}", mes_ant=previo.strftime("%Y-%m"),
                   mes_sig=sig.strftime("%Y-%m") if sig <= hoy.replace(day=1) else None, CANAL=CANAL)
 
 
@@ -10068,12 +10069,44 @@ def crecimiento_clientes_vista(request: Request, con=Depends(db)):
     return render(request, "crecimiento_clientes.html", seccion="crec_clientes", d=crecimiento_clientes(con), TIPOS_CLIENTE=TIPOS_CLIENTE)
 
 
-def grafica_ventas_mes(con, m0, ant, hoy):
-    """Ventas acumuladas día a día: este mes contra el anterior, para ver a la misma fecha si se va mejor o peor.
+def desde_registro(con):
+    """El día en que las ventas dejaron el Excel y empezaron a salir de las órdenes del ERP."""
+    return (con.execute("SELECT valor FROM config WHERE clave='registro_desde'").fetchone() or ["2026-10-03"])[0]
+
+
+def ventas_por_dia_con_excel(con, desde, hasta):
+    """Como ventas_por_dia, pero los días de antes del ERP salen del Registro de ventas (el Excel)."""
+    corte = desde_registro(con)
+    out = {d: (round(m or 0, 2), n) for d, m, n in con.execute("""SELECT substr(fecha,1,10), SUM(facturacion), COUNT(DISTINCT lower(trim(cliente)))
+                                    FROM registro_ventas WHERE substr(fecha,1,10) BETWEEN ? AND ? AND substr(fecha,1,10) < ? GROUP BY 1""", (desde, hasta, corte))}
+    if hasta >= corte: out.update(ventas_por_dia(con, max(desde, corte), hasta))
+    return out
+
+
+def resumen_mes_pasado(con, m0, hasta_dia=None):
+    """Lo que se compara de un mes del año pasado. Lo de antes del ERP sale del Excel: un pedido es lo que un cliente compró un día.
+    El Excel no dice qué repuestos quedaron pagados para después ni cuáles se entregaron: eso va en None y no se compara."""
+    ult = (m0 + datetime.timedelta(days=32)).replace(day=1) - datetime.timedelta(days=1)
+    ini, fin = m0.isoformat(), m0.replace(day=min(hasta_dia or ult.day, ult.day)).isoformat(); corte = desde_registro(con)
+    if ini >= corte: return resumen_mes(con, m0, hasta_dia)
+    r = con.execute("""SELECT COUNT(DISTINCT CASE WHEN producto!='DELIVERY' THEN lower(trim(cliente)) || substr(fecha,1,10) END) pedidos,
+                              COUNT(DISTINCT CASE WHEN producto LIKE 'REPUESTO%' THEN lower(trim(cliente)) END) rep_clientes,
+                              COUNT(DISTINCT CASE WHEN producto LIKE 'PACK%REPUESTO%' THEN lower(trim(cliente)) END) pack_clientes
+                       FROM registro_ventas WHERE substr(fecha,1,10) BETWEEN ? AND ? AND substr(fecha,1,10) < ?""", (ini, fin, corte)).fetchone()
+    out = {k: r[k] or 0 for k in ("pedidos", "rep_clientes", "pack_clientes")}
+    if fin >= corte:   # octubre de 2026: los primeros días en el Excel y el resto en el ERP
+        e = resumen_mes(con, m0, hasta_dia)
+        for k in out: out[k] += e[k]
+    out["ventas"] = round(sum(m for m, n in ventas_por_dia_con_excel(con, ini, fin).values()), 2)
+    return {**out, "ticket": round(out["ventas"] / out["pedidos"], 2) if out["pedidos"] else 0, "prepagados": None, "entregas_rep": None}
+
+
+def grafica_ventas_mes(con, m0, ant, hoy, pasado=None):
+    """Ventas acumuladas día a día: este mes contra el anterior y (con pasado) contra el mismo mes del año pasado, para ver a la misma fecha si se va mejor o peor.
     El mes en curso llega hasta hoy. Los puntos van en un lienzo de 0–100 de ancho y 0–100 de alto."""
-    def dias(m):
+    def dias(m, ventas):
         fin = (m + datetime.timedelta(days=32)).replace(day=1) - datetime.timedelta(days=1)
-        por_dia = ventas_por_dia(con, m.isoformat(), fin.isoformat())
+        por_dia = ventas(con, m.isoformat(), fin.isoformat())
         hasta = min(fin, hoy) if m <= hoy else fin
         out, acum = [], 0.0
         for d in range(1, fin.day + 1):
@@ -10082,20 +10115,23 @@ def grafica_ventas_mes(con, m0, ant, hoy):
             v = por_dia.get(f.isoformat(), (0, 0))[0]; acum += v
             out.append({"dia": d, "v": round(v, 2), "acum": round(acum, 2)})
         return out, fin.day
-    este, n_este = dias(m0)
-    antes, n_antes = dias(ant)
-    n = max(n_este, n_antes)
-    tope = max([x["acum"] for x in este + antes] + [1])
+    este, n_este = dias(m0, ventas_por_dia)
+    antes, n_antes = dias(ant, ventas_por_dia)
+    hace_un_anio, n_pasado = dias(pasado, ventas_por_dia_con_excel) if pasado else ([], 0)
+    n = max(n_este, n_antes, n_pasado)
+    tope = max([x["acum"] for x in este + antes + hace_un_anio] + [1])
     paso = 10 ** max(len(str(int(tope))) - 1, 0)   # techo redondo: $1.000, $2.500, $4.000…
     techo = next(k * paso / 2 for k in range(1, 40) if k * paso / 2 >= tope)
     def linea(xs):
         return " ".join(f"{(x['dia'] - 1) / (n - 1) * 100:.2f},{100 - x['acum'] / techo * 100:.2f}" for x in xs)
+    def mismo_dia(xs): return next((x["acum"] for x in xs if este and x["dia"] == este[-1]["dia"]), xs[-1]["acum"] if xs else 0)
     return {"este": este, "antes": antes, "n": n, "techo": techo,
             "linea": linea(este), "linea_antes": linea(antes),
             "area": (f"0,100 {linea(este)} {(este[-1]['dia'] - 1) / (n - 1) * 100:.2f},100" if este else ""),
             "ultimo": este[-1] if este else None,
-            "antes_mismo_dia": next((x["acum"] for x in antes if este and x["dia"] == este[-1]["dia"]), antes[-1]["acum"] if antes else 0),
-            "mes_antes": MESES_N[ant.month - 1]}
+            "antes_mismo_dia": mismo_dia(antes), "mes_antes": MESES_N[ant.month - 1],
+            "pasado": hace_un_anio, "linea_pasado": linea(hace_un_anio), "pasado_mismo_dia": mismo_dia(hace_un_anio),
+            "mes_pasado": f"{MESES_N[pasado.month - 1]} {pasado.year}" if pasado else ""}
 
 
 def resumen_mes(con, m0, hasta_dia=None):

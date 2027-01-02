@@ -5872,6 +5872,31 @@ def _():
         con.close()
 
 
+@prueba("Analítica: se compara con el mismo mes del año pasado (del Excel, hasta el mismo día) y con el mes anterior, las dos a la vez")
+def _():
+    with erp_de_prueba() as c:
+        con = sqlite3.connect(A.DB); con.row_factory = sqlite3.Row
+        con.execute("DELETE FROM registro_ventas"); con.execute("INSERT OR REPLACE INTO config (clave,valor) VALUES ('registro_desde','2026-10-03')")
+        for f, cl, p, m in (("2026-01-01", "Ana", "RAMPA NUEVA", 100), ("2026-01-01", "ana ", "DELIVERY", 5), ("2026-01-02", "Beto", "REPUESTO L", 22),
+                            ("2026-01-02", "Caro", "PACK 3 REPUESTOS MEDIANO", 54), ("2026-01-20", "Ana", "REPUESTO M", 22), ("2025-12-31", "Dani", "REPUESTO M", 900)):
+            con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,facturacion) VALUES (?,?,?,?)", (f, cl, p, m))
+        con.commit(); ene = datetime.date(2026, 1, 1)
+        r = A.resumen_mes_pasado(con, ene, 2)
+        assert (r["ventas"], r["pedidos"], r["rep_clientes"], r["pack_clientes"], r["ticket"]) == (181, 3, 1, 1, 60.33), r
+        assert A.resumen_mes_pasado(con, ene)["ventas"] == 203 and r["prepagados"] is None
+        g = A.grafica_ventas_mes(con, datetime.date(2027, 1, 1), datetime.date(2026, 12, 1), datetime.date(2027, 1, 2), ene)
+        assert g["pasado_mismo_dia"] == 181 and g["pasado"][-1]["acum"] == 203 and (g["mes_pasado"], g["mes_antes"]) == ("enero 2026", "diciembre")
+        original = A.ventas_por_dia; A.ventas_por_dia = lambda con, d, h: {k: (7, 1) for k in ("2026-10-02", "2026-10-03") if d <= k <= h}
+        try:
+            con.execute("INSERT INTO registro_ventas (fecha,cliente,producto,facturacion) VALUES ('2026-10-02','Eli','BAR',50)"); con.commit()
+            assert A.ventas_por_dia_con_excel(con, "2026-10-01", "2026-10-31") == {"2026-10-02": (50, 1), "2026-10-03": (7, 1)}, "octubre de 2026 no se cuenta dos veces"
+        finally: A.ventas_por_dia = original
+        sesion_de(c, "admin")
+        p = re.sub(r"<[^>]*>", "", c.get("/analitica?mes=2027-01").text)
+        assert "ene 2026: $" in p and re.search(r"dic: \$", p) and "Enero 2026 ·" in p and "Diciembre ·" in p, "las dos comparaciones juntas, en los números y en la gráfica"
+        con.close()
+
+
 print()
 print("─" * 52)
 print(f"  {_ok} bien · {_mal} mal")
